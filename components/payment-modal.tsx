@@ -45,6 +45,7 @@ interface PaymentModalProps {
     order: Order
     onPayment: (paymentData: any) => void
     onClose: () => void
+    porcentajePropina: number | null
 }
 
 // --- Constantes ---
@@ -58,7 +59,7 @@ const COLOMBIAN_BILLS = [
     { value: 1000, label: "1.000", common: false },
 ]
 
-// --- Utilidades de formato (CORREGIDAS) ---
+// --- Utilidades de formato ---
 const formatCOP = (value: number): string => {
     return new Intl.NumberFormat("es-CO", {
         style: "currency",
@@ -67,14 +68,12 @@ const formatCOP = (value: number): string => {
     }).format(value)
 }
 
-// Convierte un string con formato "1.234.567" a número 1234567
 const parseFormattedNumber = (formatted: string): number => {
     const clean = formatted.replace(/\./g, "").replace(/,/g, "")
     const num = parseInt(clean, 10)
     return isNaN(num) ? 0 : num
 }
 
-// Formatea un número con separadores de miles, sin símbolo de moneda
 const formatThousands = (value: number): string => {
     return value.toLocaleString("es-CO")
 }
@@ -90,7 +89,7 @@ const getPaymentIcon = (methodName: string) => {
 }
 
 // --- Componente Principal ---
-export function PaymentModal({ order, onPayment, onClose }: PaymentModalProps) {
+export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: PaymentModalProps) {
     const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([])
     const [resolutions, setResolutions] = useState<Resolution[]>([])
     const [payments, setPayments] = useState<PaymentEntry[]>([])
@@ -105,11 +104,25 @@ export function PaymentModal({ order, onPayment, onClose }: PaymentModalProps) {
     const [selectedBills, setSelectedBills] = useState<{ [key: number]: number }>({})
     const [paymentMode, setPaymentMode] = useState<"quick" | "bills" | "manual">("quick")
 
-    // Cálculos derivados (CORREGIDOS)
+    // --- NUEVO: Estado para propina ---
+    const [propinaAmount, setPropinaAmount] = useState<number>(0)
+
+    // --- NUEVO: Efecto para calcular sugerencia automática ---
+    useEffect(() => {
+        if (porcentajePropina && porcentajePropina > 0 && order.total > 0) {
+            const sugerido = Math.round(order.total * (porcentajePropina / 100))
+            setPropinaAmount(sugerido)
+        } else {
+            setPropinaAmount(0)
+        }
+    }, [porcentajePropina, order.total])
+
+    // --- MODIFICADO: Cálculos usando totalConPropina ---
+    const totalConPropina = useMemo(() => order.total + propinaAmount, [order.total, propinaAmount])
     const totalPaid = useMemo(() => payments.reduce((sum, p) => sum + p.valor, 0), [payments])
-    const remaining = useMemo(() => order.total - totalPaid, [order.total, totalPaid])
+    const remaining = useMemo(() => totalConPropina - totalPaid, [totalConPropina, totalPaid])
     const change = useMemo(() => Math.max(0, -remaining), [remaining])
-    const amountToPayQuick = useMemo(() => (remaining > 0 ? remaining : order.total), [remaining, order.total])
+    const amountToPayQuick = useMemo(() => (remaining > 0 ? remaining : totalConPropina), [remaining, totalConPropina])
 
     // Cargar métodos de pago y resoluciones
     useEffect(() => {
@@ -271,6 +284,7 @@ export function PaymentModal({ order, onPayment, onClose }: PaymentModalProps) {
                 id_pedido: order.id_backend,
                 consecutivo: selectedResolutionData.consecutivo,
                 observacion: `Venta ${order.ubicacion_nombre}`,
+                propina: propinaAmount,
             }
             await onPayment(paymentData)
         } catch (err) {
@@ -341,10 +355,17 @@ export function PaymentModal({ order, onPayment, onClose }: PaymentModalProps) {
                                     <span className="text-muted-foreground">Retención:</span>
                                     <span>{formatCOP(order.retencion)}</span>
                                 </div>
+                                {/* --- NUEVO: Línea de propina en resumen --- */}
+                                {propinaAmount > 0 && (
+                                    <div className="flex justify-between text-sm">
+                                        <span className="text-muted-foreground">Propina:</span>
+                                        <span className="font-medium">{formatCOP(propinaAmount)}</span>
+                                    </div>
+                                )}
                                 <Separator />
                                 <div className="flex justify-between font-bold">
-                                    <span>Total</span>
-                                    <span className="text-primary">{formatCOP(order.total)}</span>
+                                    <span>Total a pagar</span>
+                                    <span className="text-primary">{formatCOP(totalConPropina)}</span>
                                 </div>
                             </div>
                         </Card>
@@ -358,6 +379,51 @@ export function PaymentModal({ order, onPayment, onClose }: PaymentModalProps) {
 
                     {/* Columna central: Métodos de pago y selector */}
                     <div className="md:col-span-6 space-y-4">
+                        {/* --- NUEVO: Card de Propina --- */}
+                        {porcentajePropina && porcentajePropina > 0 && (
+                            <Card className="p-3 border-primary/30 bg-primary/5">
+                                <div className="flex items-center justify-between">
+                                    <h4 className="font-semibold text-sm flex items-center gap-2 text-primary">
+                                        <Coins className="h-4 w-4" /> Propina ({porcentajePropina}%)
+                                    </h4>
+                                    <Button
+                                        variant="ghost"
+                                        size="sm"
+                                        onClick={() => {
+                                            const sugerido = Math.round(order.total * porcentajePropina / 100)
+                                            setPropinaAmount(sugerido)
+                                        }}
+                                        className="h-6 text-xs"
+                                    >
+                                        Restaurar sugerido
+                                    </Button>
+                                </div>
+                                <div className="flex gap-2 mt-2">
+                                    <div className="relative flex-1">
+                                        <Input
+                                            type="text"
+                                            value={formatThousands(propinaAmount)}
+                                            onChange={(e) => {
+                                                const numeric = e.target.value.replace(/\D/g, "")
+                                                if (numeric === "") {
+                                                    setPropinaAmount(0)
+                                                    return
+                                                }
+                                                const value = parseInt(numeric, 10)
+                                                setPropinaAmount(isNaN(value) ? 0 : value)
+                                            }}
+                                            placeholder="Monto propina"
+                                            className="pl-7 h-9"
+                                        />
+                                        <span className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground">$</span>
+                                    </div>
+                                </div>
+                                <p className="text-xs text-muted-foreground mt-1">
+                                    Sugerido: {formatCOP(Math.round(order.total * porcentajePropina / 100))}
+                                </p>
+                            </Card>
+                        )}
+
                         <Card className="p-3">
                             <h3 className="font-semibold text-sm mb-2 text-primary border-b pb-1">Métodos de Pago</h3>
                             <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 gap-2">

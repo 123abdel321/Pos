@@ -202,10 +202,11 @@ export interface Empresa {
 
 // Interfaz para la configuración de validación
 interface ValidationConfig {
-	iva_incluido: boolean
+	iva_incluido: boolean,
 	bodega: Bodega,
 	cliente: Cliente,
-	empresa: Empresa
+	empresa: Empresa,
+	porcentaje_propina: number | null
 }
 
 function POSContent() {
@@ -228,6 +229,8 @@ function POSContent() {
 	const [porcentajeRetencion, setPorcentajeRetencion] = useState<number>(0)
 	const [validationConfig, setValidationConfig] = useState<ValidationConfig | null>(null)
 	const [empresaToken, setEmpresaToken] = useState<string | null>(null)
+	const [porcentajePropina, setPorcentajePropina] = useState<number | null>(null)
+	
 
 	// Búsqueda de bodegas
 	const [allBodegas, setAllBodegas] = useState<Bodega[]>([]);
@@ -350,6 +353,7 @@ function POSContent() {
 				setClienteDefecto(config.cliente)
 				setBodegaDefecto(config.bodega)
 				setEmpresaToken(config.empresa?.token_db);
+				setPorcentajePropina(config.porcentaje_propina)
 
 			} catch (error) {
 				console.error('❌ Error cargando configuración:', error)
@@ -1075,8 +1079,8 @@ function POSContent() {
 
 		if (!cliente) {
 			window.dispatchEvent(new CustomEvent('showError', {
-                detail: { message: 'Selecciona un cliente primero', type: 'warning', html: true, autoClose: true, duration: 5000 }
-            }));
+				detail: { message: 'Selecciona un cliente primero', type: 'warning', html: true, autoClose: true, duration: 5000 }
+			}));
 		}
 
 		if (cliente && bodega) {
@@ -1397,7 +1401,6 @@ function POSContent() {
 			try {
 
 				const savedOrder = await saveSaleToBackend(currentOrder, paymentData)
-
 				if (savedOrder.id_venta) {
 					const completedOrder = { ...savedOrder, estado: "completado" as const }
 					setOrders((prev) => prev.map((order) => (order.id === currentOrder.id ? completedOrder : order)))
@@ -1615,6 +1618,7 @@ function POSContent() {
 						selectedCliente={selectedCliente}
 						selectedBodega={selectedBodega}
 						ivaIncluido={ivaIncluido}
+						porcentajePropina={porcentajePropina}
 					/>
 				</div>
 			</div>
@@ -1655,6 +1659,7 @@ function POSContent() {
 							selectedBodega={selectedBodega}
 							ivaIncluido={ivaIncluido}
 							disableCollapse={true}
+							porcentajePropina={porcentajePropina}
 						/>
 					)}
 					{activeTab === 'orders' && (
@@ -1748,6 +1753,7 @@ function POSContent() {
 					order={currentOrder}
 					onPayment={processPayment}
 					onClose={() => setShowPaymentModal(false)}
+					porcentajePropina={porcentajePropina}
 				/>
 			)}
 		</div>

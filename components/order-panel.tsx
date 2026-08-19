@@ -64,6 +64,7 @@ interface OrderPanelProps {
     selectedBodega: Bodega | null
     ivaIncluido: boolean
     disableCollapse?: boolean
+    porcentajePropina: number | null
 }
 
 // Interfaz para tipo de documento
@@ -87,6 +88,7 @@ export function OrderPanel({
     selectedBodega,
     ivaIncluido,
     disableCollapse = false,
+    porcentajePropina
 }: OrderPanelProps) {
     const { getToken } = useAuthStorage();
     // Inicializar colapsado en móvil, expandido en escritorio
@@ -677,6 +679,14 @@ export function OrderPanel({
                                     <span>Total:</span>
                                     <span>{formatPrice(currentOrder.total)}</span>
                                 </div>
+                                {
+                                    porcentajePropina && (
+                                        <div className="flex justify-between text-sm font-bold">
+                                            <span>Total + Propina:</span>
+                                            <span>{formatPrice(currentOrder.total + (currentOrder.total * (porcentajePropina / 100)))}</span>
+                                        </div>
+                                    )
+                                }
                             </div>
 
                             <div className="space-y-1 mb-17">
