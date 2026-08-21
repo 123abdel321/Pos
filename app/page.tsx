@@ -1346,10 +1346,30 @@ function POSContent() {
 			return;
 		}
 
-		//CREAR NUEVO PEDIDO CON LA UBICACIÓN
-		setSelectedLocation(ubicacion)
-		createNewOrder(ubicacion)
+		if (currentOrder) {
+			await updateOrderLocallyAndRemotely(
+				{ 
+					...currentOrder, 
+					id_ubicacion: ubicacion.id, 
+					ubicacion, 
+					ubicacion_nombre: ubicacion.nombre 
+				},
+				selectedCliente,
+				ubicacion,
+				selectedBodega
+			);
+			setSelectedLocation(ubicacion);
+			return;
+		}
+
+		// 5. No hay pedido actual: crear uno nuevo con la ubicación
+		setSelectedLocation(ubicacion);
+		createNewOrder(ubicacion);
 	};
+
+	const handleClearLocation = useCallback(() => {
+		handleUpdateUbicacion(null);
+	}, [handleUpdateUbicacion]);
 
 	const deleteOrder = async (orderId: number) => {
 
@@ -1594,6 +1614,7 @@ function POSContent() {
 						selectedLocation={selectedLocation}
 						onLocationSelect={handleUpdateUbicacion}
 						occupiedLocationIds={occupiedLocationIds}
+						onClearLocation={handleClearLocation}
 					/>
 					<div className="flex-1 overflow-auto">
 						<ProductGrid
@@ -1632,6 +1653,7 @@ function POSContent() {
 							selectedLocation={selectedLocation}
 							onLocationSelect={handleUpdateUbicacion}
 							occupiedLocationIds={occupiedLocationIds}
+							onClearLocation={handleClearLocation}
 						/>
 					</div>
 				)}

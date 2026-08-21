@@ -12,12 +12,14 @@ interface LocationSelectorProps {
     selectedLocation: Ubicacion | null;
     onLocationSelect: (location: Ubicacion) => void;
     occupiedLocationIds: number[];
+    onClearLocation?: () => void;
 }
 
 export function LocationSelector({
     selectedLocation,
     onLocationSelect,
     occupiedLocationIds,
+    onClearLocation,
 }: LocationSelectorProps) {
     const [ubicaciones, setUbicaciones] = useState<Ubicacion[]>([]);
     const [searchTerm, setSearchTerm] = useState("");
@@ -94,7 +96,7 @@ export function LocationSelector({
                 </div>
             )}
 
-            {/* Lista de ubicaciones (wrap responsivo con scroll horizontal si es necesario) */}
+            {/* Lista de ubicaciones */}
             <div className="flex flex-wrap gap-1.5 max-h-12 overflow-y-auto">
                 {loading || searching ? (
                     Array.from({ length: 5 }).map((_, i) => (
@@ -104,29 +106,45 @@ export function LocationSelector({
                         ></div>
                     ))
                 ) : ubicaciones.length > 0 ? (
-                    ubicaciones.map((location) => {
-                        const isSelected = selectedLocation?.id === location.id;
-                        const isOccupied = occupiedLocationIds.includes(location.id);
-                        return (
-                            <button
-                                key={location.id}
-                                onClick={() => onLocationSelect(location)}
-                                className={cn(
-                                    "inline-flex items-center gap-1 h-6 px-2 rounded-md text-xs font-medium transition-all",
-                                    isSelected
-                                        ? "bg-primary text-primary-foreground shadow-sm"
-                                        : "bg-muted/80 hover:bg-muted text-foreground border border-transparent hover:border-border",
-                                    isOccupied && !isSelected && "border-l-2 border-l-amber-500"
-                                )}
-                            >
-                                <MapPin className="h-2.5 w-2.5" />
-                                <span className="max-w-[100px] truncate">{location.nombre}</span>
-                                {isOccupied && (
-                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                                )}
-                            </button>
-                        );
-                    })
+                    <>
+                        {/* Mostrar siempre todas las ubicaciones */}
+                        {ubicaciones.map((location) => {
+                            const isSelected = selectedLocation?.id === location.id;
+                            const isOccupied = occupiedLocationIds.includes(location.id);
+                            return (
+                                <button
+                                    key={location.id}
+                                    onClick={() => onLocationSelect(location)}
+                                    className={cn(
+                                        "inline-flex items-center gap-1 h-6 px-2 rounded-md text-xs font-medium transition-all",
+                                        isSelected
+                                            ? "bg-primary text-primary-foreground shadow-sm"
+                                            : "bg-muted/80 hover:bg-muted text-foreground border border-transparent hover:border-border",
+                                        isOccupied && !isSelected && "border-l-2 border-l-amber-500"
+                                    )}
+                                >
+                                    <MapPin className="h-2.5 w-2.5" />
+                                    <span className="max-w-[100px] truncate">{location.nombre}</span>
+                                    {isOccupied && (
+                                        <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                                    )}
+                                    {/* Si está seleccionada, mostrar la X para quitar */}
+                                    {isSelected && onClearLocation && (
+                                        <button
+                                            onClick={(e) => {
+                                                e.stopPropagation();
+                                                onClearLocation();
+                                            }}
+                                            className="ml-0.5 hover:text-destructive-foreground/80 transition-colors"
+                                            title="Quitar ubicación"
+                                        >
+                                            <X className="h-3 w-3" />
+                                        </button>
+                                    )}
+                                </button>
+                            );
+                        })}
+                    </>
                 ) : (
                     <p className="text-xs text-muted-foreground py-1">
                         {searchTerm
