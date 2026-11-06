@@ -135,8 +135,6 @@ export const metadata: Metadata = {
     url: true,
   },
   
-  // Metadatos para apps y manifest
-  manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
     statusBarStyle: 'default',
