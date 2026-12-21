@@ -3,6 +3,9 @@
 "use client"
 
 import { useState, useEffect, useRef } from "react"
+import { ID_BUSCADOR } from "@/hooks/useAtajos"
+import { avisar } from "@/lib/avisar"
+import { leer, sonar } from "@/lib/escaner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -24,84 +27,86 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
     const [searchTerm, setSearchTerm] = useState("")
     const [loading, setLoading] = useState(true)
     const [searching, setSearching] = useState(false)
-    const [actionError, setActionError] = useState<string | null>(null)
     const searchInputRef = useRef<HTMLInputElement>(null)
 
     useEffect(() => {
         if (searchInputRef.current) searchInputRef.current.focus()
     }, [])
 
-    // Cargar datos iniciales (solo depende de bodega)
     useEffect(() => {
-        const loadInitialData = async () => {
+        apiClient.get('/familia/combo-familia')
+            .then(({ data }) => setFamilias(Array.isArray(data.data) ? data.data : []))
+            .catch(() => setFamilias([]))
+    }, [])
+
+    // Lo que ya está en pantalla: al escanear, el buscador se llena y se vacía sin tener que cargar de nuevo
+    const cargado = useRef<string | null>(null)
+
+    useEffect(() => {
+        if (!bodegaId) return
+        const texto = searchTerm.trim()
+        const consulta = `${bodegaId}|${texto}`
+        if (cargado.current === consulta) return
+
+        let vigente = true
+        const espera = setTimeout(async () => {
+            setSearching(true)
             try {
-                setLoading(true)
-
-                const familiasResponse = await apiClient.get('/familia/combo-familia')
-                const familiasData = familiasResponse.data.data || familiasResponse.data
-                setFamilias(Array.isArray(familiasData) ? familiasData : [])
-
-                if (bodegaId) {
-                    const params = { id_bodega: bodegaId }
-                    const productosResponse = await apiClient.get('/producto/combo-producto', { params })
-                    const productosData = productosResponse.data.data || productosResponse.data
-                    setProductos(Array.isArray(productosData) ? productosData : [])
-                    setFilteredProducts(Array.isArray(productosData) ? productosData : [])
-                } else {
-                    setProductos([])
-                    setFilteredProducts([])
-                }
+                const params = { id_bodega: bodegaId, ...(texto ? { search: texto } : {}) }
+                const { data } = await apiClient.get('/producto/combo-producto', { params })
+                if (!vigente) return
+                const lista = data.data || data
+                setProductos(Array.isArray(lista) ? lista : [])
+                cargado.current = consulta
             } catch (error) {
-                console.error('Error loading data:', error)
-                setProductos([])
-                setFamilias([])
-                setFilteredProducts([])
+                console.error('Error cargando productos:', error)
             } finally {
-                setLoading(false)
-                setTimeout(() => searchInputRef.current?.focus(), 100)
-            }
-        }
-
-        loadInitialData()
-    }, [bodegaId])
-
-    // Búsqueda con debounce (también depende de bodega)
-    useEffect(() => {
-        const searchProducts = async () => {
-            if (!searchTerm.trim()) {
-                setSearching(true)
-                try {
-                    const params: any = {}
-                    if (bodegaId) params.id_bodega = bodegaId
-                    const response = await apiClient.get('/producto/combo-producto', { params })
-                    const data = response.data.data || response.data
-                    setProductos(Array.isArray(data) ? data : [])
-                } catch (error) {
-                    console.error('Error loading products:', error)
-                    setProductos([])
-                } finally {
+                if (vigente) {
                     setSearching(false)
+                    setLoading(false)
                 }
-                return
             }
+        }, cargado.current === null ? 0 : 400)
 
-            try {
-                setSearching(true)
-                const params: any = { search: searchTerm }
-                if (bodegaId) params.id_bodega = bodegaId
-                const response = await apiClient.get('/producto/combo-producto', { params })
-                const data = response.data.data || response.data
-                setProductos(Array.isArray(data) ? data : [])
-            } catch (error) {
-                console.error('Error searching products:', error)
-            } finally {
-                setSearching(false)
-            }
+        return () => {
+            vigente = false
+            clearTimeout(espera)
+            setSearching(false)
         }
-
-        const timeoutId = setTimeout(searchProducts, 500)
-        return () => clearTimeout(timeoutId)
     }, [searchTerm, bodegaId])
+
+    // Las lecturas van en fila: el lector puede mandar la siguiente antes de que responda la anterior
+    const fila = useRef(Promise.resolve())
+    const [leyendo, setLeyendo] = useState(0)
+    const [ultimo, setUltimo] = useState<{ texto: string; bien: boolean } | null>(null)
+    const alLeer = useRef<(texto: string) => Promise<void>>(async () => {})
+
+    alLeer.current = async (texto) => {
+        if (!sePuedeAgregar()) return
+        const lectura = await leer(texto, bodegaId!, productos)
+
+        if (lectura.tipo === "producto") {
+            onProductSelect(lectura.producto, lectura.cantidad)
+            sonar(true)
+            setUltimo({ texto: `${String(lectura.cantidad).replace(".", ",")} × ${lectura.producto.nombre}`, bien: true })
+        } else if (lectura.tipo === "varios") {
+            setUltimo(null)
+            setSearchTerm(actual => actual || lectura.texto)
+        } else {
+            sonar(false)
+            setUltimo({ texto: lectura.mensaje, bien: false })
+            avisar(lectura.mensaje, "error", 6000)
+        }
+    }
+
+    const encolar = (texto: string) => {
+        setSearchTerm("")
+        setLeyendo(n => n + 1)
+        fila.current = fila.current
+            .then(() => alLeer.current(texto))
+            .catch(() => sonar(false)) // apiClient ya mostró el motivo
+            .finally(() => setLeyendo(n => n - 1))
+    }
 
     // Filtro por categoría
     useEffect(() => {
@@ -115,9 +120,11 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
     }, [productos, selectedCategory])
 
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-        if (e.ctrlKey && e.key === '/') {
+        if (e.key === 'Enter') {
             e.preventDefault()
-            searchInputRef.current?.focus()
+            // Del campo y no del estado: el lector escribe más rápido de lo que React actualiza
+            const texto = e.currentTarget.value.trim()
+            if (texto) encolar(texto)
         }
         if (e.key === 'Escape') {
             setSearchTerm("")
@@ -125,21 +132,26 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
         }
     }
 
-    const handleProductSelect = (product: Producto) => {
+    const sePuedeAgregar = (): boolean => {
         if (!bodegaId) {
             window.dispatchEvent(new CustomEvent('showError', {
                 detail: { message: 'Selecciona una bodega primero', type: 'warning', html: true, autoClose: true, duration: 5000 }
             }));
-            return;
+            return false;
         }
         if (!selectedCliente) {
             window.dispatchEvent(new CustomEvent('showError', {
                 detail: { message: 'Selecciona un cliente primero', type: 'warning', html: true, autoClose: true, duration: 5000 }
             }));
-            return;
+            return false;
         }
+        return true;
+    }
+
+    const handleProductSelect = (product: Producto) => {
+        if (!sePuedeAgregar()) return;
         onProductSelect(product);
-        
+
         // Solo enfocar si NO es dispositivo táctil (evita teclado emergente en móvil/tablet)
         const isTouch = window.matchMedia('(pointer: coarse)').matches;
         if (!isTouch) {
@@ -192,13 +204,6 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
 
     return (
         <div className="p-3 sm:p-4">
-            {/* Mensaje de error temporal */}
-            {actionError && (
-                <div className="mb-3 text-center text-xs bg-destructive/10 text-destructive p-2 rounded-md animate-pulse">
-                    {actionError}
-                </div>
-            )}
-
             {/* Barra de búsqueda */}
             <div className="relative mb-4">
                 <div className="flex items-center gap-2">
@@ -207,6 +212,9 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                         <Input
                             ref={searchInputRef}
+                            id={ID_BUSCADOR}
+                            autoComplete="off"
+                            title="F2 para volver aquí. Escribe 3* antes del código para agregar 3"
                             placeholder="Escanear código de barras o buscar producto..."
                             value={searchTerm}
                             onChange={(e) => setSearchTerm(e.target.value)}
@@ -214,7 +222,7 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
                             autoFocus
                             className="pl-10 pr-10 text-base sm:text-lg py-2 h-10 sm:h-12 bg-input border border-border shadow-sm focus:ring-2 focus:ring-primary/40 focus:border-primary"
                         />
-                        {(searching || (searchTerm === "" && loading)) && (
+                        {(searching || leyendo > 0 || (searchTerm === "" && loading)) && (
                             <div className="absolute right-3 top-1/2 -translate-y-1/2">
                                 <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary"></div>
                             </div>
@@ -256,10 +264,15 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
             </div>
 
             {/* Contador y limpiar búsqueda */}
-            <div className="mb-4 flex justify-between items-center">
+            <div className="mb-4 flex justify-between items-center gap-3">
                 <p className="text-sm font-semibold text-foreground">
                     Productos encontrados: {filteredProducts.length}
                 </p>
+                {ultimo && !searchTerm && (
+                    <p aria-live="polite" className={`truncate text-sm ${ultimo.bien ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
+                        {ultimo.bien ? "Agregado: " : ""}{ultimo.texto}
+                    </p>
+                )}
                 {searchTerm && (
                     <Button
                         variant="ghost"

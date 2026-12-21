@@ -1,0 +1,83 @@
+import apiClient from "@/app/api/apiClient"
+import type { Producto } from "@/types/producto"
+
+export type Lectura =
+	| { tipo: "producto"; producto: Producto; cantidad: number }
+	| { tipo: "varios"; texto: string }
+	| { tipo: "nada"; mensaje: string }
+
+const igual = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+async function consultar(params: object): Promise<Producto[]> {
+	const { data } = await apiClient.get("/producto/combo-producto", { params })
+	const lista = data.data ?? data
+	return Array.isArray(lista) ? lista : []
+}
+
+/** El mismo código puede venir de 12 dígitos o de 13 con un cero adelante, según el lector. */
+function variantes(codigo: string): string[] {
+	if (/^0\d{12}$/.test(codigo)) return [codigo, codigo.slice(1)]
+	if (/^\d{12}$/.test(codigo)) return [codigo, "0" + codigo]
+	return [codigo]
+}
+
+/**
+ * Lo que se escaneó o se escribió antes de Enter. "3*codigo" son 3 unidades.
+ * Primero el código exacto; si no es un código de barras, también vale un nombre que dé un solo producto.
+ */
+export async function leer(texto: string, bodegaId: number, cargados: Producto[]): Promise<Lectura> {
+	const partes = texto.match(/^(\d{1,4}(?:[.,]\d{1,3})?)\s*\*\s*(.+)$/)
+	const cantidad = partes ? Number(partes[1].replace(",", ".")) : 1
+	const codigo = (partes ? partes[2] : texto).trim()
+
+	if (!cantidad) return { tipo: "nada", mensaje: "La cantidad debe ser mayor que cero" }
+
+	const codigos = variantes(codigo)
+	const conCodigo = (lista: Producto[]) => lista.find(p => codigos.some(c => igual(p.codigo, c)))
+
+	const cargado = conCodigo(cargados)
+	if (cargado) return { tipo: "producto", producto: cargado, cantidad }
+
+	for (const c of codigos) {
+		const producto = conCodigo(await consultar({ codigo: c, id_bodega: bodegaId }))
+		if (producto) return { tipo: "producto", producto, cantidad }
+	}
+
+	const esDeBarras = /^\d{8,14}$/.test(codigo)
+
+	if (!esDeBarras) {
+		const parecidos = await consultar({ search: codigo, id_bodega: bodegaId })
+		if (parecidos.length === 1) return { tipo: "producto", producto: parecidos[0], cantidad }
+		if (parecidos.length > 1) return { tipo: "varios", texto: codigo }
+	}
+
+	for (const c of codigos) {
+		const enOtra = conCodigo(await consultar({ codigo: c }))
+		if (enOtra) return { tipo: "nada", mensaje: `${enOtra.nombre} existe, pero no está en esta bodega` }
+	}
+
+	return { tipo: "nada", mensaje: `No hay ningún producto activo con el código ${codigo}` }
+}
+
+let audio: AudioContext | null = null
+
+/** Para enterarse sin mirar la pantalla: un pitido corto al agregar, dos graves si no se encontró. */
+export function sonar(bien: boolean) {
+	try {
+		audio ??= new AudioContext()
+		const tonos = bien ? [[1200, 0]] : [[280, 0], [280, 0.18]]
+
+		for (const [frecuencia, espera] of tonos) {
+			const oscilador = audio.createOscillator()
+			const volumen = audio.createGain()
+			const inicio = audio.currentTime + espera
+			oscilador.frequency.value = frecuencia
+			volumen.gain.value = 0.08
+			oscilador.connect(volumen).connect(audio.destination)
+			oscilador.start(inicio)
+			oscilador.stop(inicio + (bien ? 0.07 : 0.13))
+		}
+	} catch {
+		// Sin sonido también se puede vender
+	}
+}

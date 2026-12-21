@@ -1,0 +1,46 @@
+"use client"
+
+import { AlertTriangle, CloudOff } from "lucide-react"
+import type { Order } from "@/app/page"
+
+interface AvisoGuardadoProps {
+	estado: { sinConexion: boolean; porEnviar: number; rechazados: { id: string; motivo: string }[] }
+	orders: Order[]
+	onReintentar: () => void
+	onVerPedido: (order: Order) => void
+}
+
+/** Le dice al cajero qué pedidos no están en el servidor y por qué. */
+export function AvisoGuardado({ estado, orders, onReintentar, onVerPedido }: AvisoGuardadoProps) {
+	const { sinConexion, porEnviar, rechazados } = estado
+	if (!sinConexion && !rechazados.length) return null
+
+	const nombre = (order?: Order) => order
+		? `${order.ubicacion?.nombre || order.ubicacion_nombre}${order.id_backend ? ` #${order.id_backend}` : ""}`
+		: "Un pedido"
+
+	return (
+		<div className="border-b border-border text-xs sm:text-sm" role="status">
+			{sinConexion && (
+				<div className="flex items-center gap-2 px-4 py-1.5 bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+					<CloudOff className="h-4 w-4 shrink-0" />
+					<span className="flex-1">
+						<b>Sin conexión con el servidor.</b>{" "}
+						{porEnviar === 1 ? "1 pedido está guardado solo en este equipo y se enviará solo" : `${porEnviar} pedidos están guardados solo en este equipo y se enviarán solos`} cuando vuelva. Mientras tanto no se puede cobrar.
+					</span>
+					<button onClick={onReintentar} className="font-semibold underline underline-offset-2">Reintentar</button>
+				</div>
+			)}
+			{rechazados.map(({ id, motivo }) => {
+				const order = orders.find(o => o.id === id)
+				return (
+					<div key={id} className="flex items-center gap-2 px-4 py-1.5 bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100">
+						<AlertTriangle className="h-4 w-4 shrink-0" />
+						<span className="flex-1"><b>{nombre(order)} no se guardó:</b> {motivo}</span>
+						{order && <button onClick={() => onVerPedido(order)} className="font-semibold underline underline-offset-2">Ver pedido</button>}
+					</div>
+				)
+			})}
+		</div>
+	)
+}

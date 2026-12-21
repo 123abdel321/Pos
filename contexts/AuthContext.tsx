@@ -73,7 +73,6 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 					}
 				});
 
-				console.log('response: ',response);
 				
 				if (response.data.success) {
 					setIsAuthenticated(true);
@@ -197,6 +196,11 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 	};
 
 	const logout = () => {
+		// La clave deja de servir también en el ERP. Si no hay internet, vence sola
+		const token = getToken();
+		if (token) {
+			apiClient.post('/pos/logout', null, { headers: { Authorization: `Bearer ${token}` }, sinAviso: true, sinAvisoDeConexion: true } as object).catch(() => {});
+		}
 		clearAuth();
 		setIsAuthenticated(false);
 		setUser(null);

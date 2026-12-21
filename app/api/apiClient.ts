@@ -2,7 +2,6 @@ import axios from 'axios';
 
 const apiClient = axios.create({
     baseURL: process.env.NEXT_PUBLIC_ERP_URL ? `${process.env.NEXT_PUBLIC_ERP_URL}/api` : 'http://localhost:8000/api',
-    // baseURL: process.env.NEXT_PUBLIC_ERP_URL ? `${process.env.NEXT_PUBLIC_ERP_URL}/api` : 'http://localhost:8000/api',
     headers: {
         'Content-Type': 'application/json',
         'Accept': 'application/json',
@@ -21,14 +20,24 @@ apiClient.interceptors.request.use((config) => {
     return config;
 });
 
+let ultimoAvisoDeConexion = 0;
+
 // Interceptor para manejar errores de autenticación
 apiClient.interceptors.response.use(
     (response) => response,
     (error) => {
         if (typeof window !== "undefined") {
             const errorData = error.response?.data;
+
+            // Sin respuesta no hay nada que mostrar del ERP, y antes el error pasaba en silencio
+            if (!error.response && !error.config?.sinAvisoDeConexion && Date.now() - ultimoAvisoDeConexion > 10000) {
+                ultimoAvisoDeConexion = Date.now();
+                window.dispatchEvent(new CustomEvent('showToast', {
+                    detail: { message: 'Sin conexión con el servidor. Revisa el internet.', type: 'error', autoClose: true, duration: 6000 }
+                }));
+            }
             
-            if (errorData) {
+            if (errorData && !error.config?.sinAviso) {
                 let messages: string[] = [];
 
                 // Función ultra-limpia para extraer solo el contenido
@@ -64,6 +73,7 @@ apiClient.interceptors.response.use(
 
             if (error.response?.status === 401) {
                 localStorage.removeItem('authToken');
+                localStorage.removeItem('authData');
                 window.location.href = '/login';
             }
         }

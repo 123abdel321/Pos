@@ -7,7 +7,7 @@ import { Separator } from "@/components/ui/separator"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { useAuthStorage } from '@/hooks/useAuthStorage';
+import { imprimir } from "@/lib/imprimir"
 import {
     Dialog,
     DialogContent,
@@ -41,7 +41,7 @@ import {
     UserPlus,
 } from "lucide-react"
 import { ProductEditModal } from "./product-edit-modal"
-import type { Order, OrderItem, Cliente, Bodega } from "@/app/page"
+import type { Order, OrderItem, Cliente, Bodega, Permisos } from "@/app/page"
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -65,6 +65,7 @@ interface OrderPanelProps {
     ivaIncluido: boolean
     disableCollapse?: boolean
     porcentajePropina: number | null
+    permisos: Permisos
 }
 
 // Interfaz para tipo de documento
@@ -88,9 +89,9 @@ export function OrderPanel({
     selectedBodega,
     ivaIncluido,
     disableCollapse = false,
-    porcentajePropina
+    porcentajePropina,
+    permisos
 }: OrderPanelProps) {
-    const { getToken } = useAuthStorage();
     // Inicializar colapsado en móvil, expandido en escritorio
     const [isExpanded, setIsExpanded] = useState(() => {
         if (disableCollapse) return true;
@@ -208,11 +209,7 @@ export function OrderPanel({
     }, [searchBodega])
 
     const handlePrintOrder = (orderId: number | null) => {
-        if (orderId) {
-            const token = getToken();
-            const pdfUrl = `https://app.portafolioerp.com/pos/pedido-print/${token}/${orderId}`;
-            window.open(pdfUrl, "_blank")
-        }
+        if (orderId) imprimir("pedido", orderId)
     }
 
     const handleSelectCliente = (cliente: Cliente) => {
@@ -979,6 +976,7 @@ export function OrderPanel({
                     onClose={() => setEditingProduct(null)}
                     onSave={handleSaveProduct}
                     ivaIncluido={ivaIncluido}
+                    permisos={permisos}
                 />
             )}
         </>

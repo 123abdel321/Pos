@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback, useMemo } from "react"
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { useConfirmation } from "@/components/ConfirmationContext";
 import { LocationSelector } from "@/components/location-selector"
 import { Ubicacion } from '@/types/ubicacion';
@@ -13,6 +13,15 @@ import { Badge } from "@/components/ui/badge"
 import { useTheme } from "@/components/theme-provider"
 import { useAuthStorage } from '@/hooks/useAuthStorage'
 import { useRealtimeOrders } from '@/hooks/useRealtimeOrders'
+import { useColaPedidos } from '@/hooks/useColaPedidos'
+import { useCaja } from '@/hooks/useCaja'
+import { ID_BUSCADOR, useAtajos } from '@/hooks/useAtajos'
+import { AvisoGuardado } from '@/components/aviso-guardado'
+import { CajaModal } from '@/components/caja-modal'
+import { DevolucionModal } from '@/components/devolucion-modal'
+import { avisar } from '@/lib/avisar'
+import { abrirImpresion } from '@/lib/imprimir'
+import { aPedido, calcularLinea, calcularTotales, totalesDelErp } from '@/lib/pedidos'
 import {
 	Sun,
 	Moon,
@@ -26,6 +35,7 @@ import {
 	ShoppingCart,
 	ClipboardList,
 	Package,
+	Vault,
 } from "lucide-react" // Añadidos iconos para la barra móvil
 import { useAuth } from "@/contexts/AuthContext"
 import ProtectedRoute from "@/components/sistem/ProtectedRoute"
@@ -207,26 +217,41 @@ interface ValidationConfig {
 	cliente: Cliente,
 	empresa: Empresa,
 	porcentaje_propina: number | null
+	/** No llega si el ERP no está actualizado. */
+	permisos?: Permisos
 }
 
+export interface Permisos {
+	precio: boolean
+	descuento: boolean
+	eliminar: boolean
+	devolver?: boolean
+}
+
+const TODOS_LOS_PERMISOS: Permisos = { precio: true, descuento: true, eliminar: true }
+
 function POSContent() {
-	const { getToken, getUser } = useAuthStorage()
+	const { getUser } = useAuthStorage()
 	const { theme, setTheme } = useTheme()
 	const confirmDialog = useConfirmation()
 	const [orders, setOrders] = useState<Order[]>([])
 	const [empresa, setEmpresa] = useState<Empresa | null>(null)
 	const { user, logout, isAuthenticated, loading } = useAuth()
 	const [showOrdersTable, setShowOrdersTable] = useState(false) // Ya no se usará en móvil, pero se mantiene para escritorio
-	const [showPaymentModal, setShowPaymentModal] = useState(false)
+	// Qué pedido se está cobrando: si otra caja lo cierra, el cobro no puede pasar al siguiente pedido
+	const [pagando, setPagando] = useState<string | null>(null)
 	const [currentOrder, setCurrentOrder] = useState<Order | null>(null)
+	const { caja, actualizar: actualizarCaja, ponerTurno } = useCaja()
+	const [verCaja, setVerCaja] = useState<'normal' | 'cobrar' | null>(null)
+	// null cerrada, 0 para buscar la factura, o el id de la factura
+	const [devolucion, setDevolucion] = useState<number | null>(null)
+	const ultimoProducto = useRef<number | null>(null)
 	const [loadingOrderId, setLoadingOrderId] = useState<string | null>(null)
 	const [selectedCliente, setSelectedCliente] = useState<Cliente | null>(null)
 	const [selectedLocation, setSelectedLocation] = useState<Ubicacion | null>(null);
-	const [topeRetencion, setTopeRetencion] = useState<number>(0)
 	const [ivaIncluido, setIvaIncluido] = useState<boolean>(false)
 	const [clienteDefecto, setClienteDefecto] = useState<Cliente | null>(null)
 	const [bodegaDefecto, setBodegaDefecto] = useState<Bodega | null>(null)
-	const [porcentajeRetencion, setPorcentajeRetencion] = useState<number>(0)
 	const [validationConfig, setValidationConfig] = useState<ValidationConfig | null>(null)
 	const [empresaToken, setEmpresaToken] = useState<string | null>(null)
 	const [porcentajePropina, setPorcentajePropina] = useState<number | null>(null)
@@ -245,7 +270,7 @@ function POSContent() {
 	const [isMobile, setIsMobile] = useState(false);
 
 	useEffect(() => {
-		const checkScreen = () => setIsMobile(window.innerWidth < 1024);
+		const checkScreen = () => setIsMobile(!window.matchMedia('(min-width: 1024px)').matches);
 		checkScreen();
 		window.addEventListener('resize', checkScreen);
 		return () => window.removeEventListener('resize', checkScreen);
@@ -258,50 +283,6 @@ function POSContent() {
 			.map(o => o.id_ubicacion!)
 			.filter((value, index, self) => self.indexOf(value) === index); // Obtener únicos
 	}, [orders]);
-
-	const addProductToOrderLogic = (order: Order, product: Product, quantity: number): Order => {
-		const existingIndex = order.productos.findIndex((item) => item.id_producto === product.id);
-		let updatedProducts: OrderItem[];
-
-		if (existingIndex >= 0) {
-			// Actualizar producto existente
-			updatedProducts = [...order.productos];
-			const item = updatedProducts[existingIndex];
-			const newQuantity = item.cantidad + quantity;
-			const totals = calculateProductTotals(product, newQuantity);
-			item.cantidad = newQuantity;
-			item.subtotal = totals.subtotal;
-			item.iva_valor = totals.ivaValor;
-			item.retencion_porcentaje = totals.retencionPorcentaje;
-			item.retencion_valor = totals.retencionValor;
-			item.total = totals.totalProducto;
-		} else {
-			// Agregar nuevo producto
-			const totals = calculateProductTotals(product, quantity);
-			const orderItem: OrderItem = {
-				consecutivo: order.productos.length + 1,
-				id_producto: product.id,
-				nombre: `${product.codigo} - ${product.nombre}`,
-				cantidad: quantity,
-				costo: Number.parseFloat(product.precio),
-				subtotal: totals.subtotal,
-				descuento_porcentaje: 0,
-				descuento_valor: totals.descuentoValor,
-				iva_porcentaje: totals.ivaPorcentaje,
-				iva_valor: totals.ivaValor,
-				retencion_porcentaje: totals.retencionPorcentaje,
-				retencion_valor: totals.retencionValor,
-				total: totals.totalProducto,
-				concepto: "",
-				id_cuenta_venta_iva: product.familia?.cuenta_venta_iva?.id ?? null,
-				id_cuenta_venta_descuento: product.familia?.cuenta_venta_descuento?.id ?? null,
-				id_cuenta_venta_retencion: product.familia?.cuenta_venta_retencion?.id ?? null,
-			};
-			updatedProducts = [...order.productos, orderItem];
-		}
-
-		return { ...order, productos: updatedProducts };
-	};
 
 	//CARGAR TODAS LAS BODEGAS AL INICIAR COMPONENTE
 	useEffect(() => {
@@ -388,678 +369,195 @@ function POSContent() {
 		return () => clearTimeout(delayDebounceFn)
 	}, [searchBodega])
 
-	const handleLogout = () => {
+	const permisos = validationConfig?.permisos ?? TODOS_LOS_PERMISOS;
+
+	const handleLogout = async () => {
+		if (caja?.turno && !(await confirmDialog.confirm({
+			title: "Tu caja sigue abierta",
+			message: "Puedes salir y seguir después con la misma caja. Si ya terminaste, ciérrala antes de salir.",
+			confirmText: "Salir sin cerrarla",
+			cancelText: "Quedarme",
+		}))) return;
 		logout();
 	};
 
-	const calculateOrderTotals = (order: Order): Order => {
-		let iva = 0;
-		let retencion = 0;
-		let descuento = 0;
-		let total = 0;
-		let valorBruto = 0;
+	const abrirCaja = async (motivo: 'normal' | 'cobrar' = 'normal') => {
+		// Al día: pudo cambiar en otro equipo, y las ventas nuevas ya cuentan
+		const actual = await actualizarCaja();
+		if (motivo === 'cobrar' && actual?.turno) completeOrder(true);
+		else if (actual?.activa) setVerCaja(motivo);
+		else if (!actual) avisar('No se pudo consultar la caja. Revisa la conexión e intenta de nuevo.', 'error');
+	};
 
-		// Calcular valores base (IGUAL A TU JAVASCRIPT)
-		order.productos.forEach(producto => {
-			iva += producto.iva_valor;
-			descuento += producto.descuento_valor;
-			valorBruto += (producto.cantidad * producto.costo) - producto.descuento_valor;
-		});
+	// --- PEDIDOS ---
+	// Las referencias tienen siempre lo último: con el estado de React, dos toques rápidos perdían uno
+	const ordersRef = useRef<Order[]>([]);
+	const currentOrderRef = useRef<Order | null>(null);
 
-		// Ajustar valorBruto si el IVA está incluido (IGUAL A TU JAVASCRIPT)
-		if (ivaIncluido) valorBruto -= iva;
-
-		total = ivaIncluido ? valorBruto : valorBruto + iva;
-
-		// Ajuste final del total (IGUAL A TU JAVASCRIPT)
-		if (ivaIncluido) total = total + iva;
-
-		const ivaPorTasas = order.productos.reduce((acc, item) => {
-			const tasa = item.iva_porcentaje;
-
-			if (tasa === 0) {
-				return acc;
-			}
-
-			if (!acc[tasa]) {
-				acc[tasa] = 0;
-			}
-
-			acc[tasa] += item.iva_valor;
-			return acc;
-		}, {} as { [key: number]: number });
-
-		// Calcular retención (IGUAL A TU JAVASCRIPT)
-		if (topeRetencion > 0 && total >= topeRetencion) {
-			retencion = porcentajeRetencion ? (valorBruto * porcentajeRetencion) / 100 : 0;
-		}
-
-		if (retencion) {
-			total -= retencion;
-		}
-
-		return {
-			...order,
-			subtotal: valorBruto,
-			iva,
-			retencion,
-			total,
-			porcentaje_retencion: porcentajeRetencion,
-			iva_desglose: ivaPorTasas
-		};
-	}
-
-	// Función de mapeo envuelta en useCallback
-	const mapBackendOrderToFrontend = useCallback((backendOrder: BackendPedido): Order => {
-		const frontendItems: OrderItem[] = (backendOrder.detalles || []).map((detalle: any, index: number): OrderItem => {
-			const subtotalNum = Number.parseFloat(detalle.subtotal || '0');
-			const ivaValorNum = Number.parseFloat(detalle.iva_valor || '0');
-			const totalNum = Number.parseFloat(detalle.total || '0');
-			const retencionValorNum = Number.parseFloat(detalle.retencion_valor || '0');
-			const retencionPorcentajeNum = Number.parseFloat(detalle.retencion_porcentaje || '0');
-
-			return {
-				consecutivo: index + 1,
-				id_producto: detalle.id_producto,
-				nombre: detalle.descripcion,
-				cantidad: Number.parseFloat(detalle.cantidad || '0'),
-				costo: Number.parseFloat(detalle.costo || '0'),
-				subtotal: subtotalNum,
-				descuento_porcentaje: Number.parseFloat(detalle.descuento_porcentaje || '0'),
-				descuento_valor: Number.parseFloat(detalle.descuento_valor || '0'),
-				iva_porcentaje: Number.parseFloat(detalle.iva_porcentaje || '0'),
-				iva_valor: ivaValorNum,
-				retencion_porcentaje: retencionPorcentajeNum,
-				retencion_valor: retencionValorNum,
-				total: totalNum,
-				concepto: detalle.observacion,
-				id_cuenta_venta_iva: detalle.id_cuenta_venta_iva,
-				id_cuenta_venta_descuento: detalle.id_cuenta_venta_descuento,
-				id_cuenta_venta_retencion: detalle.id_cuenta_venta_retencion
-			}
-		});
-
-		var ivaCalculo = 0
-		var retencionCalculo = 0
-		var descuentoCalculo = 0
-		var totalCalculo = 0
-		var redondeoCalculo = 0
-		var valorBrutoCalculo = 0
-
-		for (let index = 0; index < backendOrder.detalles.length; index++) {
-			const producto = backendOrder.detalles[index];
-
-			let impuestoPorcentaje = 0;
-			let topeValor = 0;
-
-			if (producto.cuenta_retencion && producto.cuenta_retencion.impuesto) {
-				impuestoPorcentaje = parseFloat(producto.cuenta_retencion.impuesto.porcentaje);
-				topeValor = parseFloat(producto.cuenta_retencion.impuesto.base);
-			}
-
-			if (impuestoPorcentaje > porcentajeRetencion) {
-				setPorcentajeRetencion(impuestoPorcentaje)
-				setTopeRetencion(topeValor)
-			}
-
-			ivaCalculo += parseFloat(producto.iva_valor)
-			descuentoCalculo += parseFloat(producto.descuento_valor)
-			valorBrutoCalculo += (parseFloat(producto.cantidad) * parseFloat(producto.costo)) - parseFloat(producto.descuento_valor)
-		}
-
-		if (ivaIncluido) {
-			valorBrutoCalculo -= ivaCalculo;
-		}
-
-		totalCalculo = ivaIncluido ? valorBrutoCalculo : valorBrutoCalculo + ivaCalculo;
-		if (totalCalculo > 0 && totalCalculo >= topeRetencion) {
-			retencionCalculo = porcentajeRetencion ? (valorBrutoCalculo * porcentajeRetencion) / 100 : 0;
-		}
-
-		if (ivaIncluido) {
-			totalCalculo = totalCalculo + ivaCalculo;
-		}
-
-		const totalIva = frontendItems.reduce((sum, item) => sum + item.iva_valor, 0);
-		//  CALCULAR IVA AGRUPADO POR TASA
-		const ivaPorTasas = backendOrder.detalles.reduce((acc, item) => {
-			const tasa = item.iva_porcentaje;
-
-			if (tasa === 0) {
-				return acc;
-			}
-
-			if (!acc[tasa]) {
-				acc[tasa] = 0;
-			}
-
-			acc[tasa] += parseFloat(item.iva_valor);
-			return acc;
-		}, {} as { [key: number]: number });
-
-		return {
-			id: `order-${backendOrder.id}`,
-			id_backend: backendOrder.id,
-			id_ubicacion: backendOrder.id_ubicacion,
-			id_bodega: backendOrder.id_bodega,
-			id_venta: backendOrder.id_venta,
-			id_cliente: backendOrder.id_cliente,
-			cliente: backendOrder.cliente,
-			bodega: backendOrder.bodega,
-			ubicacion: backendOrder.ubicacion,
-			ubicacion_nombre: backendOrder.cliente?.nombre_completo.trim() || "Pedido Mostrador",
-			productos: frontendItems,
-			subtotal: Number.parseFloat(backendOrder.subtotal),
-			iva: Number.parseFloat(backendOrder.total_iva),
-			retencion: Number.parseFloat(backendOrder.total_rete_fuente),
-			porcentaje_retencion: Number.parseFloat(backendOrder.porcentaje_rete_fuente),
-			total: Number.parseFloat(backendOrder.total_factura),
-			fecha: backendOrder.created_at,
-			iva_desglose: ivaPorTasas,
-			estado: backendOrder.estado === 1 ? "pendiente" : "completado",
-		};
+	const cambiarPedidos = useCallback((cambio: (pedidos: Order[]) => Order[]) => {
+		ordersRef.current = cambio(ordersRef.current);
+		setOrders(ordersRef.current);
 	}, []);
 
-	const mapSingleBackendOrderToFrontend = useCallback((backendOrder: BackendPedido): Order => {
-		const frontendItems: OrderItem[] = (backendOrder.detalles || []).map((detalle: any, index: number): OrderItem => {
-			const subtotalNum = Number.parseFloat(detalle.subtotal || '0');
-			const ivaValorNum = Number.parseFloat(detalle.iva_valor || '0');
-			const totalNum = Number.parseFloat(detalle.total || '0');
-			const retencionValorNum = Number.parseFloat(detalle.retencion_valor || '0');
-			const retencionPorcentajeNum = Number.parseFloat(detalle.retencion_porcentaje || '0');
-
-			return {
-				consecutivo: index + 1,
-				id_producto: detalle.id_producto,
-				nombre: detalle.descripcion,
-				cantidad: Number.parseFloat(detalle.cantidad || '0'),
-				costo: Number.parseFloat(detalle.costo || '0'),
-				subtotal: subtotalNum,
-				descuento_porcentaje: Number.parseFloat(detalle.descuento_porcentaje || '0'),
-				descuento_valor: Number.parseFloat(detalle.descuento_valor || '0'),
-				iva_porcentaje: Number.parseFloat(detalle.iva_porcentaje || '0'),
-				iva_valor: ivaValorNum,
-				retencion_porcentaje: retencionPorcentajeNum,
-				retencion_valor: retencionValorNum,
-				total: totalNum,
-				concepto: "",
-				id_cuenta_venta_iva: detalle.id_cuenta_venta_iva,
-				id_cuenta_venta_descuento: detalle.id_cuenta_venta_descuento,
-				id_cuenta_venta_retencion: detalle.id_cuenta_venta_retencion
-			}
-		});
-
-		// Cálculos simplificados para un solo pedido
-		const totalIva = frontendItems.reduce((sum, item) => sum + item.iva_valor, 0);
-		const totalDescuento = frontendItems.reduce((sum, item) => sum + item.descuento_valor, 0);
-		const valorBruto = frontendItems.reduce((sum, item) =>
-			sum + (item.cantidad * item.costo) - item.descuento_valor, 0
-		);
-
-		//  CALCULAR IVA AGRUPADO POR TASA
-		const ivaPorTasas = backendOrder.detalles.reduce((acc, item) => {
-			const tasa = item.iva_porcentaje;
-
-			if (tasa === 0) {
-				return acc;
-			}
-
-			if (!acc[tasa]) {
-				acc[tasa] = 0;
-			}
-
-			acc[tasa] += item.iva_valor;
-			return acc;
-		}, {} as { [key: number]: number });
-
-		return {
-			id: `order-${backendOrder.id}`,
-			id_backend: backendOrder.id,
-			id_ubicacion: backendOrder.id_ubicacion,
-			id_bodega: backendOrder.id_bodega,
-			id_venta: backendOrder.id_venta,
-			id_cliente: backendOrder.id_cliente,
-			cliente: backendOrder.cliente,
-			bodega: backendOrder.bodega,
-			ubicacion: backendOrder.ubicacion,
-			ubicacion_nombre: backendOrder.cliente?.nombre_completo.trim() || "Pedido Mostrador",
-			productos: frontendItems,
-			subtotal: Number.parseFloat(backendOrder.subtotal),
-			iva: totalIva,
-			retencion: Number.parseFloat(backendOrder.total_rete_fuente),
-			porcentaje_retencion: Number.parseFloat(backendOrder.porcentaje_rete_fuente),
-			total: valorBruto,
-			fecha: backendOrder.created_at,
-			iva_desglose: ivaPorTasas,
-			estado: backendOrder.estado === 1 ? "pendiente" : "completado",
-		};
+	/** Deja un pedido como activo, con su propio cliente, bodega y mesa. */
+	const activarPedido = useCallback((order: Order | null) => {
+		currentOrderRef.current = order;
+		setCurrentOrder(order);
+		setSelectedLocation(order ? order.ubicacion : null);
+		if (!order) return;
+		setSelectedCliente(order.cliente);
+		if (order.bodega) setSelectedBodega(order.bodega);
 	}, []);
 
+	/** Reemplaza un pedido en la lista (o lo agrega) y en el panel si es el activo. */
+	const ponerPedido = useCallback((order: Order) => {
+		cambiarPedidos(pedidos => pedidos.some(o => o.id === order.id)
+			? pedidos.map(o => o.id === order.id ? order : o)
+			: [...pedidos, order]);
+		if (currentOrderRef.current?.id === order.id) {
+			currentOrderRef.current = order;
+			setCurrentOrder(order);
+		}
+	}, [cambiarPedidos]);
+
+	const quitarPedido = useCallback((id: string) => {
+		cambiarPedidos(pedidos => pedidos.filter(o => o.id !== id));
+		if (currentOrderRef.current?.id === id) activarPedido(ordersRef.current[0] ?? null);
+	}, [activarPedido, cambiarPedidos]);
+
+	const cola = useColaPedidos({
+		clave: empresaToken,
+		onGuardado: (id, pedido, completo) => {
+			const order = ordersRef.current.find(o => o.id === id);
+			if (order) ponerPedido({ ...order, id_backend: pedido.id, ...(completo ? totalesDelErp(pedido) : {}) });
+		},
+		onRestaurar: pedidos => {
+			pedidos.forEach(ponerPedido);
+			if (!currentOrderRef.current) activarPedido(pedidos[0]);
+		},
+		onRechazado: () => refreshOrders(),
+	});
+	const { pendiente, rechazado, quitar } = cola;
+
+	// Después, sin pedido activo se queda así: un aviso de otra caja no debe abrirle uno ajeno al que está vendiendo
+	const primeraCarga = useRef(true);
+
+	/** Trae los pendientes del ERP sin pisar lo que este equipo todavía no ha enviado. */
 	const refreshOrders = useCallback(async () => {
 		try {
-			const response = await apiClient.get('/pos/pedidos');
-			const backendOrders: BackendPedido[] = response.data.data || [];
-			const newOrders = backendOrders
-				.filter(o => o.estado === 1) // solo pendientes
-				.map(mapBackendOrderToFrontend);
+			const response = await apiClient.get('/pos/pedidos', { params: { pendientes: 1 } });
+			const delErp: Order[] = (response.data.data || [])
+				.filter((p: BackendPedido) => p.estado === 1) // un ERP sin actualizar los manda todos
+				.map(aPedido);
 
-			setOrders(newOrders);
+			// Rechazado y ya no está pendiente en el ERP: lo cobraron o anularon en otra caja
+			ordersRef.current
+				.filter(o => o.id_backend && rechazado(o.id) && !delErp.some(e => e.id === o.id))
+				.forEach(o => {
+					quitar(o.id);
+					cambiarPedidos(pedidos => pedidos.filter(p => p.id !== o.id));
+					avisar(`El pedido #${o.id_backend} ya fue cobrado o anulado en otra caja.`, 'warning', 10000);
+				});
 
-			// Si el currentOrder ya no existe (ej. fue eliminado), limpiar
-			if (currentOrder && !newOrders.find(o => o.id_backend === currentOrder.id_backend)) {
-				setCurrentOrder(null);
-			} else if (currentOrder) {
-				// Actualizar el currentOrder si existe
-				const updatedCurrent = newOrders.find(o => o.id_backend === currentOrder.id_backend);
-				if (updatedCurrent) setCurrentOrder(updatedCurrent);
-			}
+			cambiarPedidos(locales => {
+				const sinEnviar = locales.filter(o => o.estado === 'pendiente' && (pendiente(o.id) || !o.id_backend));
+				return [
+					...delErp.map(o => {
+						const local = sinEnviar.find(l => l.id === o.id);
+						return local ? { ...local, id_backend: o.id_backend } : o;
+					}),
+					...sinEnviar.filter(l => !delErp.some(o => o.id === l.id)),
+				];
+			});
+
+			const actual = currentOrderRef.current;
+			const vigente = actual && ordersRef.current.find(o => o.id === actual.id);
+			if (vigente) activarPedido(vigente);
+			else if (primeraCarga.current || actual?.estado === 'pendiente') activarPedido(ordersRef.current[0] ?? null);
+			primeraCarga.current = false;
 		} catch (error) {
-			console.error('Error refreshing orders:', error);
+			console.error('Error cargando los pedidos:', error);
 		}
-	}, [mapBackendOrderToFrontend, currentOrder]);
+	}, [activarPedido, cambiarPedidos, pendiente, quitar, rechazado]);
+
+	useEffect(() => { refreshOrders(); }, [refreshOrders]);
 
 	const handleRealtimeEvent = useCallback((data: any) => {
-		const usuario = getUser();
+		if (data.usuario_id === getUser()?.id) return;
 
-		if (data.usuario_id === usuario?.id) {
-			return;
+		if (data.tipo === 'pedido_eliminado') {
+			const order = ordersRef.current.find(o => o.id_backend === data.id_pedido);
+			if (!order) return;
+			quitar(order.id);
+			quitarPedido(order.id);
+		} else if (['pedido_creado', 'pedido_actualizado', 'pedido_completado'].includes(data.tipo)) {
+			refreshOrders();
 		}
-
-		switch (data.tipo) {
-			case 'pedido_creado':
-			case 'pedido_actualizado':
-			case 'pedido_completado':
-				refreshOrders(); // recarga la lista completa
-				break;
-			case 'pedido_eliminado':
-				// Eliminar localmente sin recargar toda la lista (optimización)
-				setOrders(prev => prev.filter(o => o.id_backend !== data.id_pedido));
-				if (currentOrder?.id_backend === data.id_pedido) {
-					setCurrentOrder(null);
-				}
-				break;
-			default:
-				break;
-		}
-	}, [refreshOrders, currentOrder]);
+	}, [getUser, quitar, quitarPedido, refreshOrders]);
 
 	useRealtimeOrders({
 		empresaToken,
 		onEvent: handleRealtimeEvent,
 	});
 
-	// Función para guardar en el backend
-	const saveOrderToBackend = async (
-		order: Order,
-		cliente: Cliente | null,
-		location: Ubicacion | null,
-		bodega: Bodega | null,
-	): Promise<Order> => {
-		try {
-			const clienteId = cliente?.id || null
-			const bodegaId = bodega?.id || null
-			const locationId = location?.id || null
+	/** Muestra el cambio de una vez y lo manda a guardar. */
+	const guardarPedido = (order: Order) => {
+		ponerPedido(order);
+		if (order.id_cliente && order.id_bodega) cola.guardar(order);
+	};
 
-			const payload = {
-				productos: order.productos.map(p => ({
-					...p,
-					cantidad: p.cantidad.toString(),
-					costo: p.costo.toString(),
-					subtotal: p.subtotal.toString(),
-					descuento_porcentaje: p.descuento_porcentaje.toString(),
-					descuento_valor: p.descuento_valor.toString(),
-					iva_porcentaje: p.iva_porcentaje.toString(),
-					iva_valor: p.iva_valor.toString(),
-					retencion_porcentaje: p.retencion_porcentaje.toString(),
-					retencion_valor: p.retencion_valor.toString(),
-					total: p.total.toString(),
-				})),
-				id_ubicacion: locationId,
-				id_bodega: bodegaId,
-				consecutivo: order.id.replace('order-', ''),
-				id_cliente: clienteId,
-				fecha_manual: new Date().toISOString().split('T')[0],
-				id_resolucion: null,
-				id_vendedor: null,
-				id_pedido: order.id_backend ? order.id_backend.toString() : null,
-				observacion: `Pedido desde POS - ${order.ubicacion_nombre}`
-			}
-
-			const response = await apiClient.post('/pos/pedido', payload)
-			const backendId = response.data.data?.id
-
-			return { ...order, id_backend: backendId || order.id_backend }
-
-		} catch (error: any) {
-			console.error('❌ Error guardando pedido:', error)
-			return order
-		}
-	}
-
-	const saveSaleToBackend = async (order: Order, paymentData: any): Promise<Order> => {
-		try {
-			paymentData.id_cliente = selectedCliente ? selectedCliente.id : null;
-
-			const response = await apiClient.post('/pos/venta', paymentData);
-
-			if (response.data.success) {
-				const idVenta = response.data?.id_venta ?? null;
-				const idBackend = response.data?.id ?? null;
-
-				const updatedOrder: Order = {
-					...order,
-					id_backend: idBackend,
-					id_venta: idVenta,
-					estado: "completado",
-				};
-
-				return updatedOrder;
-			}
-
-			const updatedOrder: Order = {
-				...order
-			};
-
-			return updatedOrder;
-
-		} catch (error: any) {
-			console.error('❌ Error guardando pedido:', error)
-			return order
-		}
-	}
-
-	//  FUNCIÓN CENTRAL DE ACTUALIZACIÓN
-	const updateOrderLocallyAndRemotely = useCallback(async (updatedOrder: Order, currentCliente: Cliente | null, currentLocation: Ubicacion | null, currentBodega: Bodega | null) => {
-		setCurrentOrder(updatedOrder);
-		setOrders(prev => prev.map(o => (o.id === updatedOrder.id ? updatedOrder : o)));
-
-		try {
-			const savedOrder = await saveOrderToBackend(updatedOrder, currentCliente, currentLocation, currentBodega);
-
-			if (savedOrder.id_backend && (!updatedOrder.id_backend || savedOrder.id_backend !== updatedOrder.id_backend)) {
-				setCurrentOrder(savedOrder);
-				setOrders(prev => prev.map(o => (o.id === savedOrder.id ? savedOrder : o)));
-			}
-		} catch (error) {
-			console.error("Error actualizando pedido en backend:", error);
-		}
-	}, [selectedBodega]);
-
-	// --- LOGICA DE CARGA INICIAL Y CLIENTE ---
-
-	// Carga Cliente 7 Bodega por defecto desde localStorage 
+	// Carga Cliente y Bodega por defecto desde localStorage
 	useEffect(() => {
-		if (typeof window !== 'undefined') {
-			const clienteGuardado = localStorage.getItem('clientePorDefecto');
-			if (clienteGuardado) {
-				try {
-					setSelectedCliente(JSON.parse(clienteGuardado));
-				} catch (error) {
-					console.error('❌ Error cargando cliente desde localStorage:', error);
-				}
-			}
-
-			const bodegaGuardado = localStorage.getItem('bodegaPorDefecto');
-			if (bodegaGuardado) {
-				try {
-					setSelectedBodega(JSON.parse(bodegaGuardado));
-				} catch (error) {
-					console.error('❌ Error cargando bodega desde localStorage:', error);
-				}
-			}
+		if (currentOrderRef.current) return;
+		try {
+			const cliente = localStorage.getItem('clientePorDefecto');
+			const bodega = localStorage.getItem('bodegaPorDefecto');
+			if (cliente) setSelectedCliente(JSON.parse(cliente));
+			if (bodega) setSelectedBodega(JSON.parse(bodega));
+		} catch (error) {
+			console.error('Error cargando cliente y bodega por defecto:', error);
 		}
 	}, []);
 
-	// Carga inicial de Pedidos del Backend
-	useEffect(() => {
-		const loadOrders = async () => {
-			try {
-				const response = await apiClient.get('/pos/pedidos');
-				const backendOrders: BackendPedido[] = response.data.data || [];
-				
-				const newOrders = backendOrders
-					.filter(o => o.estado === 1)
-					.map(mapBackendOrderToFrontend)
-
-				setOrders(newOrders)
-
-				if (newOrders.length === 0) {
-					return;
-				}
-
-				const cliente = newOrders[0].cliente;
-				const ubicacion = newOrders[0].ubicacion;
-				const bodega = newOrders[0].bodega;
-
-				if (cliente) {
-					const dataCliente = {
-						id: cliente.id,
-						id_tipo_documento: cliente.id_tipo_documento,
-						id_ciudad: cliente.id_ciudad,
-						primer_nombre: cliente.primer_nombre,
-						segundo_nombre: cliente.segundo_nombre,
-						primer_apellido: cliente.primer_apellido,
-						segundo_apellido: cliente.segundo_apellido,
-						email: cliente.email,
-						sumar_aiu: cliente.sumar_aiu,
-						porcentaje_aiu: cliente.porcentaje_aiu,
-						porcentaje_reteica: cliente.porcentaje_reteica,
-						apartamentos: cliente.apartamentos,
-						id_responsabilidades: cliente.id_responsabilidades,
-						telefono: cliente.telefono_1,
-						text: cliente.text,
-						nombre_completo: cliente.nombre_completo,
-						numero_documento: cliente.numero_documento
-					}
-					setSelectedCliente(dataCliente)
-				}
-
-				if (ubicacion) {
-					const pedidoUbi = ubicacion.pedido;
-					const dataUbicacion = {
-						id: ubicacion.id,
-						nombre: ubicacion.nombre,
-						text: ubicacion.nombre + ' - ' + ubicacion.codigo,
-						codigo: ubicacion.codigo,
-						pedido: {
-							id: pedidoUbi ? pedidoUbi.id : null,
-							id_venta: pedidoUbi ? pedidoUbi.id_venta : null
-						}
-					}
-					setSelectedLocation(dataUbicacion)
-				}
-
-				if (bodega) {
-					const dataBodega = {
-						id: bodega.id,
-						codigo: bodega.codigo,
-						nombre: bodega.nombre,
-						ubicacion: bodega.ubicacion,
-						id_centro_costos: bodega.id_centro_costos,
-						id_responsable: bodega.id_responsable,
-						id_cuenta_cartera: bodega.id_cuenta_cartera,
-						consecutivo: bodega.consecutivo,
-						consecutivo_parqueadero: bodega.consecutivo_parqueadero,
-						created_by: null,
-						updated_by: null,
-						created_at: null,
-						updated_at: null,
-						text: bodega.codigo + ' - ' + bodega.nombre,
-					}
-					setSelectedBodega(dataBodega)
-				}
-
-
-				if (!currentOrder && newOrders.length > 0) {
-					setCurrentOrder(newOrders[0])
-				}
-
-			} catch (error) {
-				console.error('❌ Error cargando pedidos desde el backend:', error);
-			}
-		};
-
-		loadOrders();
-	}, [mapBackendOrderToFrontend]);
-
-
 	// --- FUNCIONES DE MANEJO DE ORDENES ---
 
-	const selectOrder = async (order: Order, findInBakend = true) => {
-		setLoadingOrderId(order.id)
+	const selectOrder = async (order: Order) => {
+		// Con cambios sin enviar, lo de este equipo es lo más nuevo
+		if (!order.id_backend || cola.pendiente(order.id)) {
+			activarPedido(order);
+			return;
+		}
+
+		setLoadingOrderId(order.id);
 
 		try {
-			var orderResponse = null
-
-			if (findInBakend) {
-				const response = await apiClient.get(`/pos/pedidos/${order.id_backend}`);
-				orderResponse = response.data.data
-			}
-
-			const orderBodega = orderResponse ? orderResponse.bodega : order.bodega;
-			const orderCliente = orderResponse ? orderResponse.cliente : order.cliente;
-			const orderUbicacion = orderResponse ? orderResponse.ubicacion : order.ubicacion;
-
-			if (orderBodega) {
-				const dataBodega = {
-					id: orderBodega ? orderBodega.id : null,
-					codigo: orderBodega ? orderBodega.codigo : null,
-					nombre: orderBodega ? orderBodega.nombre : null,
-					ubicacion: orderBodega ? orderBodega.ubicacion : null,
-					id_centro_costos: orderBodega ? orderBodega.id_centro_costos : null,
-					id_responsable: orderBodega ? orderBodega.id_responsable : null,
-					id_cuenta_cartera: orderBodega ? orderBodega.id_cuenta_cartera : null,
-					consecutivo: orderBodega ? orderBodega.consecutivo : null,
-					consecutivo_parqueadero: orderBodega ? orderBodega.consecutivo_parqueadero : null,
-					created_by: orderBodega ? orderBodega.created_by : null,
-					updated_by: orderBodega ? orderBodega.updated_by : null,
-					created_at: orderBodega ? orderBodega.created_at : null,
-					updated_at: orderBodega ? orderBodega.updated_at : null,
-					text: orderBodega ? orderBodega.codigo + ' - ' + orderBodega.nombre : null,
-				}
-				setSelectedBodega(dataBodega)
-			} else {
-				setSelectedBodega(null)
-			}
-
-			if (orderCliente) {
-				const dataCliente = {
-					id: orderCliente.id,
-					id_tipo_documento: orderCliente.id_tipo_documento,
-					id_ciudad: orderCliente.id_ciudad,
-					primer_nombre: orderCliente.primer_nombre,
-					segundo_nombre: orderCliente.segundo_nombre,
-					primer_apellido: orderCliente.primer_apellido,
-					segundo_apellido: orderCliente.segundo_apellido,
-					email: orderCliente.email,
-					sumar_aiu: orderCliente.sumar_aiu,
-					porcentaje_aiu: orderCliente.porcentaje_aiu,
-					porcentaje_reteica: orderCliente.porcentaje_reteica,
-					apartamentos: orderCliente.apartamentos,
-					id_responsabilidades: orderCliente.id_responsabilidades,
-					telefono: orderCliente.telefono,
-					text: orderCliente.text,
-					nombre_completo: orderCliente.nombre_completo,
-					numero_documento: orderCliente.numero_documento
-				}
-				setSelectedCliente(dataCliente)
-			} else {
-				setSelectedCliente(null)
-			}
-
-			if (orderUbicacion) {
-				const pedidoUbi = orderUbicacion.pedido;
-				const dataUbicacion = {
-					id: orderUbicacion.id,
-					nombre: orderUbicacion.nombre,
-					text: orderUbicacion.nombre + ' - ' + orderUbicacion.codigo,
-					codigo: orderUbicacion.codigo,
-					pedido: {
-						id: pedidoUbi ? pedidoUbi.id : null,
-						id_venta: pedidoUbi ? pedidoUbi.id_venta : null
-					}
-				}
-				setSelectedLocation(dataUbicacion)
-			} else {
-				setSelectedLocation(null)
-			}
-
-			let detalleOrden = [];
-			if (orderResponse && orderResponse.detalles) {
-				detalleOrden = orderResponse.detalles.map((detalle: any, index: number): OrderItem => {
-					const subtotalNum = Number.parseFloat(detalle.subtotal || '0');
-					const ivaValorNum = Number.parseFloat(detalle.iva_valor || '0');
-					const totalNum = Number.parseFloat(detalle.total || '0');
-					const retencionValorNum = Number.parseFloat(detalle.retencion_valor || '0');
-					const retencionPorcentajeNum = Number.parseFloat(detalle.retencion_porcentaje || '0');
-					return {
-						consecutivo: index + 1,
-						id_producto: detalle.id_producto,
-						nombre: detalle.descripcion,
-						cantidad: Number.parseFloat(detalle.cantidad || '0'),
-						costo: Number.parseFloat(detalle.costo || '0'),
-						subtotal: subtotalNum,
-						descuento_porcentaje: Number.parseFloat(detalle.descuento_porcentaje || '0'),
-						descuento_valor: Number.parseFloat(detalle.descuento_valor || '0'),
-						iva_porcentaje: Number.parseFloat(detalle.iva_porcentaje || '0'),
-						iva_valor: ivaValorNum,
-						retencion_porcentaje: retencionPorcentajeNum,
-						retencion_valor: retencionValorNum,
-						total: totalNum,
-						concepto: detalle.concepto || '',
-						id_cuenta_venta_iva: detalle.id_cuenta_venta_iva,
-						id_cuenta_venta_descuento: detalle.id_cuenta_venta_descuento,
-						id_cuenta_venta_retencion: detalle.id_cuenta_venta_retencion
-					}
-				});
-			}
-
-			const orderWithUpdatedItems = {
-				...order,
-				productos: detalleOrden,
-				...(orderResponse && {
-					subtotal: Number.parseFloat(orderResponse.subtotal || '0'),
-					total_iva: Number.parseFloat(orderResponse.total_iva || '0'),
-					total_descuento: Number.parseFloat(orderResponse.total_descuento || '0'),
-					total_factura: Number.parseFloat(orderResponse.total_factura || '0'),
-				})
-			};
-
-			setCurrentOrder(orderWithUpdatedItems)
-
-			setOrders(prevOrders =>
-				prevOrders.map(o =>
-					o.id === order.id ? orderWithUpdatedItems : o
-				)
-			);
-
+			const response = await apiClient.get(`/pos/pedidos/${order.id_backend}`);
+			const fresco = aPedido(response.data.data);
+			if (fresco.estado === 'pendiente') ponerPedido(fresco);
+			activarPedido(fresco);
 		} catch (error) {
-			console.error('Error al cargar el pedido:', error)
+			console.error('Error al cargar el pedido:', error);
+			activarPedido(order);
 		} finally {
-			setLoadingOrderId(null)
+			setLoadingOrderId(null);
 		}
-	}
+	};
 
-	const createNewOrder = async (
+	const createNewOrder = (
 		ubicacion: Ubicacion | null = null,
-		currentCliente: Cliente | null = null,
-		currentBodega: Bodega | null = null
-	): Promise<Order> => {
-		// Obtener cliente y bodega por defecto si no vienen
-		const cliente = currentCliente || clienteDefecto;
-		const bodega = currentBodega || bodegaDefecto;
-
-		// Crear orden local
+		cliente: Cliente | null = clienteDefecto || selectedCliente,
+		bodega: Bodega | null = selectedBodega || bodegaDefecto
+	): Order => {
 		const newOrder: Order = {
 			id: `order-${Date.now()}`,
 			id_backend: null,
 			id_venta: null,
 			id_bodega: bodega?.id ?? null,
-			bodega: bodega,
+			bodega,
 			id_cliente: cliente?.id ?? null,
-			cliente: cliente,
+			cliente,
 			id_ubicacion: ubicacion?.id ?? null,
-			ubicacion: ubicacion,
+			ubicacion,
 			ubicacion_nombre: ubicacion?.nombre || "Mostrador",
 			productos: [],
 			subtotal: 0,
@@ -1071,386 +569,273 @@ function POSContent() {
 			estado: "pendiente",
 		};
 
-		// Actualizar estado local (para que la UI reaccione rápido)
-		setOrders((prev) => [...prev, newOrder]);
-		setCurrentOrder(newOrder);
+		guardarPedido(newOrder);
+		activarPedido(newOrder);
 
-		let savedOrder: Order = newOrder;
+		if (!cliente) avisar('Selecciona un cliente primero', 'warning');
 
-		if (!cliente) {
-			window.dispatchEvent(new CustomEvent('showError', {
-				detail: { message: 'Selecciona un cliente primero', type: 'warning', html: true, autoClose: true, duration: 5000 }
-			}));
-		}
-
-		if (cliente && bodega) {
-			// Guardar en backend y ESPERAR la respuesta para obtener el id_backend
-			
-			try {
-				savedOrder = await saveOrderToBackend(newOrder, cliente, ubicacion, bodega);
-				if (savedOrder?.id_backend) {
-					// Actualizar estado con la orden que tiene id_backend real
-					setCurrentOrder(savedOrder);
-					setOrders((prev) => prev.map((o) => (o.id === newOrder.id ? savedOrder : o)));
-				}
-			} catch (error) {
-				console.error('Error creando nuevo pedido:', error);
-			}
-		}
-
-
-		// Devolver la orden guardada (con id_backend si fue exitoso)
-		return savedOrder;
+		return newOrder;
 	};
 
-	// FUNCIÓN MEJORADA PARA AGREGAR PRODUCTOS CON LA LÓGICA DE IVA
-	const addProductToOrder = async (product: Product, quantity = 1) => {
-		const clienteToUse = selectedCliente || clienteDefecto;
-		const bodegaToUse = selectedBodega || bodegaDefecto;
+	/** El pedido activo si todavía se puede cambiar. */
+	const pedidoEditable = () => {
+		const order = currentOrderRef.current;
+		if (order && order.estado !== 'pendiente') {
+			avisar('Este pedido ya está cerrado. Abre un pedido nuevo para seguir vendiendo.', 'warning');
+			return null;
+		}
+		return order;
+	};
 
-		// Establecer cliente y bodega por defecto si no están seleccionados
-		if (!selectedCliente) setSelectedCliente(clienteDefecto);
-		if (!selectedBodega) setSelectedBodega(bodegaToUse);
+	const cambiarProductos = (productos: OrderItem[]) => {
+		const order = pedidoEditable();
+		if (order) guardarPedido(calcularTotales({ ...order, productos }, ivaIncluido));
+	};
 
-		// Obtener o crear una orden activa (esperando a que se guarde en backend para tener id_backend)
-		let order = currentOrder;
-		if (!order) {
-			order = await createNewOrder(selectedLocation, clienteToUse, bodegaToUse);
+	const addProductToOrder = (product: Product, quantity = 1) => {
+		if (!currentOrderRef.current) {
+			createNewOrder(selectedLocation, selectedCliente || clienteDefecto, selectedBodega || bodegaDefecto);
 		}
 
-		// Si después de todo sigue sin haber orden (por algún error), salir
-		if (!order) {
-			console.error('No se pudo crear la orden');
+		const order = pedidoEditable();
+		if (!order) return;
+		ultimoProducto.current = product.id;
+
+		const familia = product.familia;
+		const existente = order.productos.find(item => item.id_producto === product.id);
+
+		if (existente) {
+			updateProductQuantity(product.id, existente.cantidad + quantity);
 			return;
 		}
 
-		// 1. Agregar/actualizar el producto usando lógica pura
-		const updatedOrderWithItems = addProductToOrderLogic(order, product, quantity);
-
-		// 2. Actualizar retenciones globales si el producto tiene un porcentaje mayor
-		if (product.familia?.cuenta_venta_retencion?.impuesto) {
-			const impuestoPorcentaje = parseFloat(product.familia.cuenta_venta_retencion.impuesto.porcentaje);
-			const topeValor = parseFloat(product.familia.cuenta_venta_retencion.impuesto.base);
-			if (impuestoPorcentaje > porcentajeRetencion) {
-				setPorcentajeRetencion(impuestoPorcentaje);
-				setTopeRetencion(topeValor);
-			}
-		}
-
-		// 3. Recalcular totales finales de la orden
-		const finalOrder = calculateOrderTotals(updatedOrderWithItems);
-
-		// 4. Guardar en backend y actualizar estado local
-		await updateOrderLocallyAndRemotely(finalOrder, clienteToUse, selectedLocation, bodegaToUse);
+		cambiarProductos([...order.productos, calcularLinea({
+			consecutivo: Math.max(0, ...order.productos.map(p => p.consecutivo)) + 1,
+			id_producto: product.id,
+			nombre: `${product.codigo} - ${product.nombre}`,
+			cantidad: quantity,
+			costo: Number.parseFloat(product.precio) || 0,
+			subtotal: 0,
+			descuento_porcentaje: 0,
+			descuento_valor: 0,
+			iva_porcentaje: Number.parseFloat(familia?.cuenta_venta_iva?.impuesto?.porcentaje || '0') || 0,
+			iva_valor: 0,
+			retencion_porcentaje: 0,
+			retencion_valor: 0,
+			total: 0,
+			concepto: "",
+			id_cuenta_venta_iva: familia?.cuenta_venta_iva?.id ?? null,
+			id_cuenta_venta_descuento: familia?.cuenta_venta_descuento?.id ?? null,
+			id_cuenta_venta_retencion: familia?.cuenta_venta_retencion?.id ?? null,
+		}, ivaIncluido)]);
 	};
 
-	const calculateProductTotals = (product: Product, quantity: number = 1) => {
-		//ESTA MAL EL DESCUENTO, DEBE SER (precioUnitario * CANTIDAD) - descuentoValor
-		// 1. Inicialización con valores por unidad
-		const precioUnitario = Number.parseFloat(product.precio);
-		let descuentoValor = 0; // Asumiendo 0 como en la función antigua
-		let ivaPorcentaje = 0;
-		let subtotalUnitario = precioUnitario * quantity; // Base para el subtotal ANTES de IVA (por unidad)
-		let ivaValorUnitario = 0;
-		let totalProductoUnitario = (precioUnitario * quantity) - descuentoValor; // Base para el total ANTES de IVA (por unidad)
-
-		// Variables locales para retención (para el cálculo de este producto)
-		let retencionPorcentaje = 0;
-		let retencionValorUnitario = 0;
-
-		// OBTENER IVA DEL PRODUCTO
-		if (product.familia?.cuenta_venta_iva?.impuesto) {
-			ivaPorcentaje = parseFloat(product.familia.cuenta_venta_iva.impuesto.porcentaje);
-		}
-
-		// OBTENER RETE-FUENTE DEL PRODUCTO (Solo cálculo local, NO Lógica Global)
-		if (product.familia?.cuenta_venta_retencion?.impuesto) {
-			retencionPorcentaje = parseFloat(product.familia.cuenta_venta_retencion.impuesto.porcentaje);
-		}
-
-		// CÁLCULO DE IVA POR UNIDAD (Lógica Exacta de la Función Antigua)
-		if (ivaPorcentaje > 0) {
-			if (ivaIncluido) {
-				ivaValorUnitario = totalProductoUnitario * (ivaPorcentaje / (ivaPorcentaje + 100));
-			} else {
-				ivaValorUnitario = totalProductoUnitario * (ivaPorcentaje / 100);
-			}
-		}
-
-		// AJUSTE DEL TOTAL Y SUBTOTAL POR UNIDAD (Lógica Exacta de la Función Antigua)
-		if (ivaIncluido) {
-			subtotalUnitario -= ivaValorUnitario;
-		} else {
-			totalProductoUnitario += ivaValorUnitario;
-		}
-
-		// CÁLCULO DE RETENCIÓN POR UNIDAD (Se calcula con el porcentaje del producto, NO el global)
-		if (retencionPorcentaje > 0) {
-			retencionValorUnitario = (precioUnitario - descuentoValor) * (retencionPorcentaje / 100);
-		}
-
-		// 2. Aplicar la cantidad al final
-		const subtotal = subtotalUnitario;
-		const ivaValor = ivaValorUnitario;
-		const retencionValor = retencionValorUnitario;
-		const totalProducto = totalProductoUnitario;
-
-		return {
-			subtotal,
-			ivaValor,
-			retencionValor,
-			totalProducto,
-			ivaPorcentaje,
-			retencionPorcentaje,
-			descuentoValor
-		};
-	}
-
-	const updateProductQuantity = async (productId: number, newQuantity: number) => {
-		if (!currentOrder) return;
-
-		if (newQuantity <= 0) {
+	const updateProductQuantity = (productId: number, cantidad: number) => {
+		if (cantidad <= 0) {
 			removeProductFromOrder(productId);
 			return;
 		}
 
-		const productToUpdate = currentOrder.productos.find(item => item.id_producto === productId);
-		if (!productToUpdate) return;
-
-		const costoProducto = productToUpdate.costo;
-		const cantidadProducto = newQuantity;
-		const ivaProducto = productToUpdate.iva_porcentaje;
-		const descuentoProducto = productToUpdate.descuento_porcentaje;
-
-		var subTotal = newQuantity * costoProducto;
-		var totalPorCantidad = 0;
-		var totalIva = 0;
-		var totalDescuento = 0;
-		var totalProducto = 0;
-
-		if (cantidadProducto > 0) {
-			totalPorCantidad = cantidadProducto * costoProducto;
-		}
-
-		if (descuentoProducto > 0) {
-			totalDescuento = totalPorCantidad * (descuentoProducto / 100);
-			subTotal -= totalDescuento;
-		}
-
-		totalProducto = totalPorCantidad - totalDescuento;
-
-		if (ivaProducto > 0) {
-			totalIva = (totalPorCantidad - totalDescuento) * ivaProducto / 100;
-			if (ivaIncluido) {
-				subTotal = (totalPorCantidad - totalDescuento);
-				totalIva = subTotal * (ivaProducto / (ivaProducto + 100));
-			}
-		}
-
-		if (ivaIncluido) {
-			subTotal -= totalIva;
-		} else {
-			totalProducto += totalIva;
-		}
-
-		totalProducto = Math.round(totalProducto * 100) / 100;
-
-		const updatedProducts = currentOrder.productos.map((item) => {
-			if (item.id_producto === productId) {
-				return {
-					...item,
-					cantidad: newQuantity,
-					subtotal: subTotal,
-					descuento_valor: totalDescuento,
-					iva_valor: totalIva,
-					total: totalProducto
-				};
-			}
-			return item;
-		});
-
-		const updatedOrder = calculateOrderTotals({ ...currentOrder, productos: updatedProducts });
-		await updateOrderLocallyAndRemotely(updatedOrder, selectedCliente, selectedLocation, selectedBodega);
+		cambiarProductos((currentOrderRef.current?.productos ?? []).map(item =>
+			item.id_producto === productId ? calcularLinea({ ...item, cantidad }, ivaIncluido) : item
+		));
 	};
 
-	const removeProductFromOrder = async (productId: number) => {
-		if (!currentOrder) return
+	const removeProductFromOrder = (productId: number) => {
+		cambiarProductos((currentOrderRef.current?.productos ?? []).filter(item => item.id_producto !== productId));
+	};
 
-		const updatedProducts = currentOrder.productos.filter((item) => item.id_producto !== productId)
+	const updateProductInOrder = (producto: OrderItem) => {
+		cambiarProductos((currentOrderRef.current?.productos ?? []).map(item =>
+			item.consecutivo === producto.consecutivo ? producto : item
+		));
+	};
 
-		const updatedOrder = calculateOrderTotals({ ...currentOrder, productos: updatedProducts })
-		await updateOrderLocallyAndRemotely(updatedOrder, selectedCliente, selectedLocation, selectedBodega)
-	}
-
-	const updateProductInOrder = async (updatedProduct: OrderItem) => {
-		if (!currentOrder) return
-
-		const updatedProducts = currentOrder.productos.map((item) =>
-			item.consecutivo === updatedProduct.consecutivo ? updatedProduct : item
-		)
-
-		const updatedOrder = calculateOrderTotals({ ...currentOrder, productos: updatedProducts })
-		await updateOrderLocallyAndRemotely(updatedOrder, selectedCliente, selectedLocation, selectedBodega)
-	}
-
-	const handleUpdateBodega = async (bodega: Bodega | null) => {
-		setSelectedBodega(bodega)
-		if (currentOrder && selectedCliente && bodega) {
-			await updateOrderLocallyAndRemotely(currentOrder, selectedCliente, selectedLocation, bodega)
+	const handleUpdateBodega = (bodega: Bodega | null) => {
+		if (!currentOrderRef.current || !bodega) {
+			setSelectedBodega(bodega);
+			return;
 		}
-	}
+		const order = pedidoEditable();
+		if (!order) return;
+		setSelectedBodega(bodega);
+		guardarPedido({ ...order, id_bodega: bodega.id, bodega });
+	};
 
-	const handleUpdateCliente = async (cliente: Cliente | null) => {
-		setSelectedCliente(cliente)
-		if (currentOrder && selectedBodega && cliente) {
-			await updateOrderLocallyAndRemotely(currentOrder, cliente, selectedLocation, selectedBodega)
+	const handleUpdateCliente = (cliente: Cliente | null) => {
+		if (!currentOrderRef.current || !cliente) {
+			setSelectedCliente(cliente);
+			return;
 		}
-	}
+		const order = pedidoEditable();
+		if (!order) return;
+		setSelectedCliente(cliente);
+		guardarPedido({ ...order, id_cliente: cliente.id, cliente });
+	};
 
 	const handleUpdateUbicacion = async (ubicacion: Ubicacion | null) => {
-
-		//ACTUALIZAR SIN UBICACIÓN
 		if (!ubicacion) {
-			if (currentOrder) {
-				await updateOrderLocallyAndRemotely(
-					{ ...currentOrder, id_ubicacion: null, ubicacion: null, ubicacion_nombre: "Sin Ubicación" },
-					selectedCliente,
-					null,
-					selectedBodega
-				);
-			}
+			const order = currentOrderRef.current;
 			setSelectedLocation(null);
-			return;
-		}
-
-		const response = await apiClient.get(`/pos/pedidos/ubicacion/${ubicacion.id}`);
-		const backendOrders: BackendPedido = response.data.data || null;
-
-		if (backendOrders) {
-			const frontendOrder = mapSingleBackendOrderToFrontend(backendOrders);
-			setSelectedLocation(ubicacion);
-			selectOrder(frontendOrder, false)
-			return;
-		}
-
-		//BUSCAR PEDIDO PENDIENTE
-		const pedidoOcupandoUbicacion = orders.find(
-			order => order.id_ubicacion === ubicacion.id && order.estado === 'pendiente'
-		);
-		if (pedidoOcupandoUbicacion) {
-			if (currentOrder && currentOrder.id === pedidoOcupandoUbicacion.id) {
-				setSelectedLocation(ubicacion);
-				return
+			if (order?.estado === 'pendiente') {
+				guardarPedido({ ...order, id_ubicacion: null, ubicacion: null, ubicacion_nombre: "Sin Ubicación" });
 			}
-			selectOrder(pedidoOcupandoUbicacion)
 			return;
 		}
 
-		if (currentOrder) {
-			await updateOrderLocallyAndRemotely(
-				{ 
-					...currentOrder, 
-					id_ubicacion: ubicacion.id, 
-					ubicacion, 
-					ubicacion_nombre: ubicacion.nombre 
-				},
-				selectedCliente,
-				ubicacion,
-				selectedBodega
-			);
+		// Si la mesa ya tiene pedido, se abre ese
+		let enLaMesa = ordersRef.current.find(o => o.id_ubicacion === ubicacion.id && o.estado === 'pendiente');
+		if (!enLaMesa) {
+			try {
+				const response = await apiClient.get(`/pos/pedidos/ubicacion/${ubicacion.id}`);
+				if (response.data.data) enLaMesa = aPedido(response.data.data);
+			} catch (error) {
+				console.error('Error consultando la ubicación:', error);
+			}
+		}
+
+		// El mismo pedido puede estar aquí con otra mesa, todavía sin enviar
+		if (enLaMesa && !cola.pendiente(enLaMesa.id)) ponerPedido(enLaMesa);
+		const local = enLaMesa && ordersRef.current.find(o => o.id === enLaMesa!.id);
+
+		if (local && local.id_ubicacion === ubicacion.id) {
+			if (currentOrderRef.current?.id !== local.id) await selectOrder(local);
+			return;
+		}
+
+		const order = currentOrderRef.current;
+		if (order?.estado === 'pendiente') {
 			setSelectedLocation(ubicacion);
+			guardarPedido({ ...order, id_ubicacion: ubicacion.id, ubicacion, ubicacion_nombre: ubicacion.nombre });
 			return;
 		}
 
-		// 5. No hay pedido actual: crear uno nuevo con la ubicación
-		setSelectedLocation(ubicacion);
 		createNewOrder(ubicacion);
 	};
 
-	const handleClearLocation = useCallback(() => {
-		handleUpdateUbicacion(null);
-	}, [handleUpdateUbicacion]);
+	const handleClearLocation = () => handleUpdateUbicacion(null);
 
-	const deleteOrder = async (orderId: number) => {
-
-		const payload = {
-			id: orderId
-		}
-
-		const response = await apiClient.delete('/pos/pedidos', {
-			data: payload
-		});
-
-		if (response.data.success) {
-			setOrders((prev) => prev.filter((order) => order.id_backend !== orderId))
-			if (currentOrder?.id_backend === orderId) {
-				const remainingOrders = orders.filter(o => o.id_backend !== orderId && o.estado === 'pendiente')
-				setCurrentOrder(remainingOrders.length > 0 ? remainingOrders[0] : null)
-			}
-		}
-
-	}
-
-	const cancelCurrentOrder = async () => {
-		if (!currentOrder) return;
+	const eliminarPedido = async (order: Order) => {
+		const nombre = `${order.ubicacion?.nombre || order.ubicacion_nombre}${order.id_backend ? ` #${order.id_backend}` : ''}`;
 
 		const isConfirmed = await confirmDialog.confirm({
-			title: "Eliminar Pedido Activo",
-			message: `¿Realmente deseas eliminar el pedido activo "${currentOrder.id}"? Esta acción no se puede deshacer.`,
-			confirmText: "Sí, Eliminar Permanentemente",
+			title: "Eliminar pedido",
+			message: `¿Eliminar el pedido de ${nombre} por ${new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(order.total)}?`,
+			confirmText: "Sí, eliminar",
 			cancelText: "Cancelar",
 			confirmButtonVariant: 'destructive'
 		});
 
-		if (isConfirmed) {
-			if (currentOrder.id_backend !== null) {
-				deleteOrder(currentOrder.id_backend);
-			}
-			// useToast().show({ message: `Pedido ${currentOrder.id} eliminado.`, type: 'success' }); // Opcional
-		}
-	}
+		if (!isConfirmed) return;
 
-	const completeOrder = () => {
-		if (currentOrder) {
-			setShowPaymentModal(true)
+		const idErp = (await cola.quitar(order.id)) ?? order.id_backend;
+
+		try {
+			if (idErp) await apiClient.delete('/pos/pedidos', { data: { id: idErp } });
+			quitarPedido(order.id);
+		} catch (error) {
+			console.error('Error eliminando el pedido:', error);
+			refreshOrders();
 		}
-	}
+	};
+
+	const cancelCurrentOrder = () => {
+		if (currentOrderRef.current) eliminarPedido(currentOrderRef.current);
+	};
+
+	/** Se cobra lo que está guardado en el ERP: primero se asegura que lo último llegó. */
+	const completeOrder = async (recienAbierta = false) => {
+		const order = currentOrderRef.current;
+		if (!order || order.estado !== 'pendiente') return;
+
+		if (caja?.activa && !caja.turno && !recienAbierta) {
+			abrirCaja('cobrar');
+			return;
+		}
+
+		const guardado = await cola.asegurar(order.id);
+
+		if (!guardado || !currentOrderRef.current?.id_backend) {
+			avisar('No se puede cobrar todavía: el pedido no está guardado en el servidor.', 'error', 8000);
+			return;
+		}
+
+		if (currentOrderRef.current.id === order.id) setPagando(order.id);
+	};
 
 	const processPayment = async (paymentData: any) => {
-		if (currentOrder) {
+		const order = currentOrderRef.current;
+		if (!order) return;
+
+		try {
+			const { data } = await apiClient.post('/pos/venta', {
+				...paymentData,
+				id_cliente: order.id_cliente,
+				id_bodega: order.id_bodega,
+			}, { sinAvisoDeConexion: true } as object);
+
+			setPagando(null);
+			quitarPedido(order.id);
+			// El siguiente cliente empieza limpio: lo que se escanee no puede caer en otro pedido pendiente
+			activarPedido(null);
+			if (clienteDefecto) setSelectedCliente(clienteDefecto);
+
+			const recibido = paymentData.pagos.reduce((suma: number, pago: any) => suma + pago.valor, 0);
+			const cambio = Math.round(recibido - order.total - (paymentData.propina || 0));
+			avisar(cambio > 0 ? `Venta creada. Cambio: $${cambio.toLocaleString('es-CO')}` : 'Venta creada con éxito', 'success', cambio > 0 ? 12000 : 5000);
+
+			if (data.aviso_fe) {
+				avisar(`La venta quedó guardada, pero la factura electrónica no salió: ${data.aviso_fe}. Envíala desde el informe de ventas del ERP.`, 'warning', 25000);
+			}
+			if (data.url_impresion) abrirImpresion(data.url_impresion);
+		} catch (error: any) {
+			console.error('Error procesando el pago:', error);
+
+			// La cerraron desde otro equipo
+			if (error.response?.data?.sin_caja) {
+				setPagando(null);
+				abrirCaja('cobrar');
+				return;
+			}
+
+			// La venta pudo quedar aunque aquí llegara un error: se cortó la respuesta, el navegador repitió
+			// el envío o la cobró otra caja. Se pregunta antes de dejar cobrar otra vez
 			try {
+				const { data } = await apiClient.get(`/pos/pedidos/${order.id_backend}`, { sinAvisoDeConexion: true } as object);
 
-				const savedOrder = await saveSaleToBackend(currentOrder, paymentData)
-				if (savedOrder.id_venta) {
-					const completedOrder = { ...savedOrder, estado: "completado" as const }
-					setOrders((prev) => prev.map((order) => (order.id === currentOrder.id ? completedOrder : order)))
-
-					const remainingOrders = orders.filter(o => o.id !== currentOrder.id && o.estado === 'pendiente')
-					setCurrentOrder(remainingOrders.length > 0 ? remainingOrders[0] : null)
-					setShowPaymentModal(false)
-
-					window.dispatchEvent(new CustomEvent('showToast', {
-						detail: {
-							message: 'Venta creada con exito!',
-							type: 'success',
-							autoClose: true,
-							duration: 5000
-						}
-					}));
-
-					if (savedOrder.id_venta) {
-						const token = getToken();
-						const pdfUrl = `https://app.portafolioerp.com/pos/venta-print/${token}/${savedOrder.id_venta}`;
-
-						window.open(pdfUrl, '_blank');
-					}
+				if (data.data?.id_venta) {
+					setPagando(null);
+					quitarPedido(order.id);
+					avisar(`El pedido #${order.id_backend} ya quedó facturado, no lo cobres otra vez. Imprime la factura desde Pedidos.`, 'warning', 20000);
+				} else if (!error.response) {
+					avisar('Se perdió la conexión y la venta no quedó guardada. Intenta cobrar de nuevo.', 'error', 12000);
 				}
-
-			} catch (error) {
-				console.error('Error procesando pedido:', error)
+			} catch {
+				avisar('Sin conexión: no sabemos si la venta quedó guardada. Cuando vuelva, intenta cobrar otra vez; si ya había quedado, el sistema avisa y no la duplica.', 'warning', 25000);
 			}
 		}
-	}
+	};
+
+	useAtajos({
+		teclas: {
+			F2: () => {
+				setActiveTab('products');
+				const buscador = document.getElementById(ID_BUSCADOR) as HTMLInputElement | null;
+				buscador?.focus();
+				buscador?.select();
+			},
+			F4: () => { if (currentOrderRef.current?.productos.length) completeOrder(); },
+			F8: () => { createNewOrder(); },
+			F9: () => { if (permisos.devolver) setDevolucion(0); },
+			F10: () => { if (caja?.activa) abrirCaja(); },
+		},
+		onCantidad: cambio => {
+			const productos = currentOrderRef.current?.productos ?? [];
+			const item = productos.find(p => p.id_producto === ultimoProducto.current) ?? productos[productos.length - 1];
+			// Para quitarlo está el botón: aquí no se baja de 1
+			if (item && item.cantidad + cambio >= 1) updateProductQuantity(item.id_producto, item.cantidad + cambio);
+		},
+	})
 
 	if (!isAuthenticated && !loading) {
 		return <LoginPage />
@@ -1468,7 +853,7 @@ function POSContent() {
 	}
 
 	return (
-		<div className="min-h-screen bg-background">
+		<div className="h-screen flex flex-col bg-background">
 			<header className="border-b border-border bg-card/70 backdrop-blur-xl sticky top-0 z-50">
 				{/* Header sin cambios (igual que en tu código actual) */}
 				<div className="flex h-14 items-center justify-between px-4 sm:px-6">
@@ -1557,6 +942,20 @@ function POSContent() {
 						</Badge>
 					</Button>
 
+					{caja?.activa && (
+						<Button
+							variant={caja.turno ? "ghost" : "outline"}
+							size="sm"
+							onClick={() => abrirCaja()}
+							title={caja.turno ? caja.turno.avisos[0] ?? "Retiros y cierre de caja" : "Abrir la caja para cobrar"}
+							className={`h-8 gap-1 px-2 ${caja.turno ? "text-muted-foreground" : "border-amber-500/60 text-amber-700 dark:text-amber-400"}`}
+						>
+							<Vault className="h-4 w-4" />
+							<span className={caja.turno ? "hidden text-xs sm:inline" : "text-xs"}>{caja.turno ? "Caja" : "Abrir caja"}</span>
+							{caja.turno && <span className={`h-2 w-2 rounded-full ${caja.turno.avisos.length ? "bg-amber-500" : "bg-emerald-500"}`} />}
+						</Button>
+					)}
+
 					{/* Botón de tema */}
 					<Button
 						variant="ghost"
@@ -1587,6 +986,18 @@ function POSContent() {
 							<DropdownMenuItem onClick={() => setShowOrdersTable(true)} className="md:hidden">
 								Ver pedidos pendientes ({orders.filter(o => o.estado === "pendiente").length})
 							</DropdownMenuItem>
+							{permisos.devolver && (
+								<DropdownMenuItem onClick={() => setDevolucion(0)}>
+									Devolución <span className="ml-auto hidden text-xs text-muted-foreground lg:inline">F9</span>
+								</DropdownMenuItem>
+							)}
+							<div className="hidden px-2 py-1.5 text-xs text-muted-foreground lg:block">
+								<p className="mb-1 font-semibold">Teclado</p>
+								<p>F2 buscar · F4 cobrar · F8 pedido nuevo</p>
+								<p>{permisos.devolver && "F9 devolución · "}{caja?.activa && "F10 caja · "}+ y − cantidad</p>
+								<p>3*código agrega 3</p>
+							</div>
+							<DropdownMenuSeparator />
 							<DropdownMenuItem onClick={handleLogout} className="text-destructive">
 								Cerrar sesión
 							</DropdownMenuItem>
@@ -1595,8 +1006,15 @@ function POSContent() {
 				</div>
 			</header>
 
+			<AvisoGuardado
+				estado={cola.estado}
+				orders={orders}
+				onReintentar={cola.enviarTodos}
+				onVerPedido={selectOrder}
+			/>
+
 			{/* ========== LAYOUT PARA ESCRITORIO (>= lg) ========== */}
-			<div className="hidden lg:flex flex-row h-[calc(100vh-65px)] overflow-hidden relative">
+			{!isMobile && <div className="hidden lg:flex flex-row flex-1 min-h-0 overflow-hidden relative">
 				{/* Panel de gestión de pedidos */}
 				<div className="flex-shrink-0 border-r border-border overflow-y-auto bg-muted/20">
 					<OrdersManagerPanel
@@ -1629,7 +1047,7 @@ function POSContent() {
 				<div className="flex-shrink-0">
 					<OrderPanel
 						currentOrder={currentOrder}
-						onCompleteOrder={completeOrder}
+						onCompleteOrder={() => completeOrder()}
 						onNewOrder={() => createNewOrder()}
 						onUpdateQuantity={updateProductQuantity}
 						onRemoveProduct={removeProductFromOrder}
@@ -1640,12 +1058,13 @@ function POSContent() {
 						selectedBodega={selectedBodega}
 						ivaIncluido={ivaIncluido}
 						porcentajePropina={porcentajePropina}
+						permisos={permisos}
 					/>
 				</div>
-			</div>
+			</div>}
 
 			{/* ========== LAYOUT PARA MÓVIL/TABLET (< lg) ========== */}
-			<div className="lg:hidden flex flex-col h-[calc(100vh-65px)] overflow-hidden relative">
+			{isMobile && <div className="lg:hidden flex flex-col flex-1 min-h-0 overflow-hidden relative">
 				{/* LocationSelector solo cuando no estamos en la pestaña de pedidos (opcional) */}
 				{activeTab !== 'orders' && activeTab !== 'order' && (
 					<div className="flex-shrink-0 border-b border-border">
@@ -1670,7 +1089,7 @@ function POSContent() {
 					{activeTab === 'order' && (
 						<OrderPanel
 							currentOrder={currentOrder}
-							onCompleteOrder={completeOrder}
+							onCompleteOrder={() => completeOrder()}
 							onNewOrder={() => createNewOrder()}
 							onUpdateQuantity={updateProductQuantity}
 							onRemoveProduct={removeProductFromOrder}
@@ -1682,6 +1101,7 @@ function POSContent() {
 							ivaIncluido={ivaIncluido}
 							disableCollapse={true}
 							porcentajePropina={porcentajePropina}
+							permisos={permisos}
 						/>
 					)}
 					{activeTab === 'orders' && (
@@ -1759,22 +1179,59 @@ function POSContent() {
 						</button>
 					</div>
 				</div>
-			</div>
+			</div>}
+
+			{devolucion !== null && (
+				<DevolucionModal
+					idVenta={devolucion || null}
+					onDevuelta={() => {
+						setDevolucion(null);
+						actualizarCaja();
+					}}
+					onSinCaja={() => {
+						setDevolucion(null);
+						abrirCaja();
+					}}
+					onClose={() => setDevolucion(null)}
+				/>
+			)}
 
 			{/* Modales (para escritorio y consistencia) */}
 			{showOrdersTable && (
 				<OrdersTableView
 					orders={orders}
 					onSelectOrder={selectOrder}
-					onDeleteOrder={cancelCurrentOrder}
+					onDeleteOrder={eliminarPedido}
+					onDevolver={idVenta => {
+						setShowOrdersTable(false);
+						setDevolucion(idVenta);
+					}}
+					permisos={permisos}
 					onClose={() => setShowOrdersTable(false)}
 				/>
 			)}
-			{showPaymentModal && currentOrder && (
+			{caja?.activa && verCaja && (
+				<CajaModal
+					caja={caja}
+					idBodega={selectedBodega?.id ?? null}
+					pendientes={{
+						cantidad: orders.filter(o => o.estado === "pendiente" && o.productos.length).length,
+						total: orders.filter(o => o.estado === "pendiente").reduce((suma, o) => suma + o.total, 0),
+					}}
+					paraCobrar={verCaja === 'cobrar'}
+					onTurno={ponerTurno}
+					onAbierta={() => {
+						setVerCaja(null);
+						completeOrder(true);
+					}}
+					onClose={() => setVerCaja(null)}
+				/>
+			)}
+			{currentOrder && pagando === currentOrder.id && (
 				<PaymentModal
 					order={currentOrder}
 					onPayment={processPayment}
-					onClose={() => setShowPaymentModal(false)}
+					onClose={() => setPagando(null)}
 					porcentajePropina={porcentajePropina}
 				/>
 			)}

@@ -38,7 +38,6 @@ export const useAuthStorage = () => {
                 // Intentar leer directamente de localStorage como fallback
                 const directToken = localStorage.getItem('authToken');
                 if (directToken) {
-                    console.log('🔑 Token encontrado en localStorage directo');
                     return directToken;
                 }
             } catch (error) {
@@ -48,13 +47,11 @@ export const useAuthStorage = () => {
         
         // Luego intentar con el hook useLocalStorage
         if (!authData) {
-            console.log('❌ No hay authData en el hook');
             return null;
         }
         
         // Verificar si el token ha expirado
         if (authData.expiresAt && Date.now() > authData.expiresAt) {
-            console.log('❌ Token expirado');
             removeAuthData();
             if (typeof window !== 'undefined') {
                 localStorage.removeItem('authToken');
@@ -62,7 +59,6 @@ export const useAuthStorage = () => {
             return null;
         }
 
-        console.log('✅ Token encontrado en authData:', authData.token ? `${authData.token.substring(0, 10)}...` : 'null');
         return authData.token;
     };
 

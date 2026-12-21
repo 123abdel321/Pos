@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { X } from "lucide-react"
-import type { OrderItem } from "@/app/page"
+import type { OrderItem, Permisos } from "@/app/page"
 
 interface ProductEditModalProps {
     ivaIncluido: boolean
@@ -14,10 +14,10 @@ interface ProductEditModalProps {
     isOpen: boolean
     onClose: () => void
     onSave: (updatedProduct: OrderItem) => void
+    permisos: Permisos
 }
 
-export function ProductEditModal({ ivaIncluido, product, isOpen, onClose, onSave }: ProductEditModalProps) {
-    console.log('product: ',product)
+export function ProductEditModal({ ivaIncluido, permisos, product, isOpen, onClose, onSave }: ProductEditModalProps) {
     const [formData, setFormData] = useState({
         cantidad: product.cantidad,
         costo: product.costo,
@@ -200,6 +200,8 @@ export function ProductEditModal({ ivaIncluido, product, isOpen, onClose, onSave
                                 step="0.01"
                                 value={formData.costo}
                                 onChange={(e) => handleInputChange("costo", e.target.value)}
+                                disabled={!permisos.precio && product.costo > 0}
+                                title={permisos.precio ? undefined : "No tienes permiso para cambiar precios"}
                                 className="mt-1"
                             />
                         </div>
@@ -218,6 +220,8 @@ export function ProductEditModal({ ivaIncluido, product, isOpen, onClose, onSave
                                         step="0.01"
                                         value={formData.descuento_porcentaje}
                                         onChange={(e) => handleInputChange("descuento_porcentaje", e.target.value)}
+                                        disabled={!permisos.descuento}
+                                        title={permisos.descuento ? undefined : "No tienes permiso para dar descuentos"}
                                         className="mt-1"
                                     />
                                 </div>
@@ -232,6 +236,8 @@ export function ProductEditModal({ ivaIncluido, product, isOpen, onClose, onSave
                                         step="0.01"
                                         value={formData.descuento_valor}
                                         onChange={(e) => handleInputChange("descuento_valor", e.target.value)}
+                                        disabled={!permisos.descuento}
+                                        title={permisos.descuento ? undefined : "No tienes permiso para dar descuentos"}
                                         className="mt-1"
                                     />
                                 </div>

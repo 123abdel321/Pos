@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback, useMemo } from "react"
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -11,6 +11,7 @@ import { Separator } from "@/components/ui/separator"
 import { X, CreditCard, DollarSign, Smartphone, Building2, Plus, Trash2, ArrowLeft, Coins, Calculator, Loader2, Zap } from "lucide-react"
 import type { Order } from "@/app/page"
 import apiClient from "@/app/api/apiClient"
+import { fechaDeHoy } from "@/lib/pedidos"
 
 // --- Tipos ---
 interface PaymentMethod {
@@ -69,8 +70,8 @@ const formatCOP = (value: number): string => {
 }
 
 const parseFormattedNumber = (formatted: string): number => {
-    const clean = formatted.replace(/\./g, "").replace(/,/g, "")
-    const num = parseInt(clean, 10)
+    // La coma separa los centavos: quitarla convertía 11.900,50 en 1.190.050
+    const num = parseFloat(formatted.replace(/\./g, "").replace(",", "."))
     return isNaN(num) ? 0 : num
 }
 
@@ -78,9 +79,12 @@ const formatThousands = (value: number): string => {
     return value.toLocaleString("es-CO")
 }
 
+// En el ERP suele llamarse "CAJA EFECTIVO"
+const esEfectivo = (metodo?: PaymentMethod | null) => /efectivo/i.test(metodo?.nombre ?? "")
+
 const getPaymentIcon = (methodName: string) => {
     const name = methodName.toLowerCase()
-    if (name === "efectivo") return <DollarSign className="h-4 w-4" />
+    if (name.includes("efectivo")) return <DollarSign className="h-4 w-4" />
     if (name === "transferencia") return <Smartphone className="h-4 w-4" />
     if (name === "pagos bancolombia") return <Building2 className="h-4 w-4" />
     if (name === "nequi") return <Smartphone className="h-4 w-4" />
@@ -120,7 +124,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
     // --- MODIFICADO: Cálculos usando totalConPropina ---
     const totalConPropina = useMemo(() => order.total + propinaAmount, [order.total, propinaAmount])
     const totalPaid = useMemo(() => payments.reduce((sum, p) => sum + p.valor, 0), [payments])
-    const remaining = useMemo(() => totalConPropina - totalPaid, [totalConPropina, totalPaid])
+    const remaining = useMemo(() => Math.round((totalConPropina - totalPaid) * 100) / 100, [totalConPropina, totalPaid])
     const change = useMemo(() => Math.max(0, -remaining), [remaining])
     const amountToPayQuick = useMemo(() => (remaining > 0 ? remaining : totalConPropina), [remaining, totalConPropina])
 
@@ -140,10 +144,11 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
                     text: item.text
                 }))
                 setPaymentMethods(methods)
-                const defaultMethod = methods.find(m => m.nombre.toLowerCase() === 'efectivo') || methods[0]
+                const defaultMethod = methods.find(esEfectivo) || methods[0]
                 setSelectedMethod(defaultMethod || null)
 
-                const resolutionsData: Resolution[] = resolutionResponse.data.data.map((item: any) => ({
+                // Las de notas débito (2) y crédito (3) no son para vender
+                const resolutionsData: Resolution[] = resolutionResponse.data.data.filter((item: any) => ![2, 3].includes(Number(item.tipo_resolucion))).map((item: any) => ({
                     id: item.id,
                     nombre: item.nombre,
                     prefijo: item.prefijo,
@@ -168,10 +173,10 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
 
     // Prellenar el importe cuando el método no es efectivo
     useEffect(() => {
-        if (selectedMethod && selectedMethod.nombre.toLowerCase() !== "efectivo" && remaining > 0) {
+        if (selectedMethod && !esEfectivo(selectedMethod) && remaining > 0) {
             setCurrentInputAmount(formatThousands(remaining))
             setPaymentMode("manual")
-        } else if (selectedMethod && selectedMethod.nombre.toLowerCase() === "efectivo") {
+        } else if (esEfectivo(selectedMethod)) {
             setCurrentInputAmount("")
             setPaymentMode("quick")
         }
@@ -219,7 +224,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
 
     // Agregar pago desde selector de billetes
     const addCashPaymentFromBills = useCallback(() => {
-        if (!selectedMethod || selectedMethod.nombre.toLowerCase() !== "efectivo") return
+        if (!selectedMethod || !esEfectivo(selectedMethod)) return
         const total = Object.entries(selectedBills).reduce((sum, [den, qty]) => sum + Number(den) * qty, 0)
         if (total <= 0) return
         const billsData: BillEntry[] = Object.entries(selectedBills)
@@ -275,10 +280,9 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
                 })),
                 productos: order.productos,
                 id_ubicacion: order.id_ubicacion,
-                id_bodega: "1",
-                consecutivo_bodegas: "2",
-                id_cliente: null,
-                fecha_manual: new Date().toISOString().split("T")[0],
+                id_bodega: order.id_bodega,
+                id_cliente: order.id_cliente,
+                fecha_manual: fechaDeHoy(),
                 id_resolucion: selectedResolution,
                 id_vendedor: null,
                 id_pedido: order.id_backend,
@@ -295,13 +299,53 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
         }
     }
 
+    // F2 pago exacto, los números van al valor, Enter agrega o completa, F4 completa
+    const campoValor = useRef<HTMLInputElement>(null)
+    const alPresionar = useRef<(e: KeyboardEvent) => void>(() => {})
+
+    alPresionar.current = (e) => {
+        if (e.ctrlKey || e.altKey || e.metaKey || submitting || document.querySelector('[role="listbox"]')) return
+
+        const activo = document.activeElement
+        const escribiendo = !!activo?.closest("input, textarea")
+        const pagado = remaining <= 0 && payments.length > 0
+        const tomar = (accion: () => void) => {
+            e.preventDefault()
+            e.stopPropagation()
+            if (!e.repeat) accion()
+        }
+
+        if (e.key === "F2") tomar(() => remaining > 0 && handleQuickPayment(remaining))
+        else if (e.key === "F4") tomar(() => pagado && handleCompletePayment())
+        else if (e.key === "Enter" && activo === campoValor.current && currentInputAmount) tomar(handleManualAdd)
+        else if (e.key === "Enter" && pagado && (activo === campoValor.current || !activo?.closest("button, input, textarea"))) tomar(handleCompletePayment)
+        else if (/^\d$/.test(e.key) && !escribiendo && selectedMethod) {
+            e.preventDefault()
+            e.stopPropagation()
+            setPaymentMode("manual")
+            // Lo primero que se escribe reemplaza el valor sugerido
+            const seguir = tecleado.current
+            tecleado.current = true
+            setCurrentInputAmount(actual => formatThousands(Number((seguir ? actual.replace(/\D/g, "") : "") + e.key)))
+            setTimeout(() => campoValor.current?.focus())
+        }
+    }
+    const tecleado = useRef(false)
+    useEffect(() => { tecleado.current = false }, [payments, selectedMethod])
+
+    useEffect(() => {
+        const escuchar = (e: KeyboardEvent) => alPresionar.current(e)
+        window.addEventListener("keydown", escuchar, true)
+        return () => window.removeEventListener("keydown", escuchar, true)
+    }, [])
+
     const billsTotal = useMemo(() => {
         return Object.entries(selectedBills).reduce((sum, [den, qty]) => sum + Number(den) * qty, 0)
     }, [selectedBills])
 
     return (
         <Dialog open onOpenChange={onClose}>
-            <DialogContent className="w-screen h-screen max-w-none max-h-none rounded-none flex flex-col p-0 bg-background text-foreground">
+            <DialogContent onOpenAutoFocus={e => { e.preventDefault(); (e.currentTarget as HTMLElement).focus() }} className="w-screen h-screen max-w-none max-h-none rounded-none flex flex-col p-0 bg-background text-foreground">
                 {/* Header */}
                 <DialogHeader className="p-4 border-b shrink-0 bg-muted/20">
                     <DialogTitle className="flex items-center gap-3 text-lg md:text-2xl font-extrabold">
@@ -454,7 +498,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
                                     {selectedMethod.text}
                                 </h4>
 
-                                {selectedMethod.nombre.toLowerCase() === "efectivo" ? (
+                                {esEfectivo(selectedMethod) ? (
                                     <div className="space-y-3">
                                         {/* Modos */}
                                         <div className="flex gap-2">
@@ -478,7 +522,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
 
                                         {paymentMode === "quick" && (
                                             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                                                <Button onClick={() => handleQuickPayment(amountToPayQuick)} disabled={remaining <= 0} className="bg-success text-white hover:bg-success/90">
+                                                <Button onClick={() => handleQuickPayment(amountToPayQuick)} disabled={remaining <= 0} className="bg-success text-white hover:bg-success/90" title="F2">
                                                     Exacto ({formatCOP(amountToPayQuick)})
                                                 </Button>
                                                 {[20000, 50000, 100000].map(amount => (
@@ -531,6 +575,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
                                             <div className="flex gap-2">
                                                 <div className="relative flex-1">
                                                     <Input
+                                                        ref={campoValor}
                                                         type="text"
                                                         value={currentInputAmount}
                                                         onChange={e => handleInputChange(e.target.value)}
@@ -550,6 +595,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
                                     <div className="flex gap-2">
                                         <div className="relative flex-1">
                                             <Input
+                                                ref={campoValor}
                                                 type="text"
                                                 value={currentInputAmount}
                                                 onChange={e => handleInputChange(e.target.value)}
@@ -626,6 +672,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
                         </Button>
                         <Button
                             onClick={handleCompletePayment}
+                            title="F4 o Enter"
                             disabled={remaining > 0 || payments.length === 0 || submitting}
                             className={`flex-1 h-11 gap-2 ${remaining > 0 ? "bg-warning hover:bg-warning/90" : "bg-success hover:bg-success/90"}`}
                         >

@@ -4,15 +4,16 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { useState, useEffect, useMemo } from "react"
-import { useAuthStorage } from '@/hooks/useAuthStorage';
+import { imprimir } from "@/lib/imprimir"
+import { aPedido } from "@/lib/pedidos"
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
-    Search, Eye, Trash2, MapPin, Calendar, DollarSign, Filter, Grid, List, ChevronLeft, ChevronRight, Hash, X, CheckCircle, Clock, Info
+    Search, Eye, Trash2, Undo2, MapPin, Calendar, DollarSign, Filter, Grid, List, ChevronLeft, ChevronRight, Hash, X, CheckCircle, Clock, Info
 } from "lucide-react"
 import apiClient from "@/app/api/apiClient"
-import type { Order } from "@/app/page"
+import type { Order, Permisos } from "@/app/page"
 
 // Interfaces basadas en tu API
 interface ProductoDetalle {
@@ -65,56 +66,13 @@ interface PedidosResponse {
 interface OrdersTableViewProps {
     orders: Order[]
     onSelectOrder: (order: Order) => void
-    onDeleteOrder: (orderId: number) => void
+    onDeleteOrder: (order: Order) => void
+    onDevolver: (idVenta: number) => void
     onClose: () => void
+    permisos: Permisos
 }
 
 type ViewMode = "table" | "card"
-
-// Función para mapear Pedido de API a Order del frontend
-const mapPedidoToOrder = (pedido: Pedido): Order => {
-    const productos: Order["productos"] = pedido.detalles.map((detalle, index) => ({
-        consecutivo: index + 1,
-        id_producto: detalle.id_producto,
-        nombre: detalle.descripcion,
-        cantidad: Number.parseFloat(detalle.cantidad),
-        costo: Number.parseFloat(detalle.costo),
-        subtotal: Number.parseFloat(detalle.subtotal),
-        descuento_porcentaje: 0,
-        descuento_valor: 0,
-        iva_porcentaje: 0,
-        iva_valor: 0,
-        retencion_porcentaje: 0,
-        retencion_valor: 0,
-        total: Number.parseFloat(detalle.total),
-        concepto: "",
-        id_cuenta_venta_iva: null,
-        id_cuenta_venta_descuento: null,
-        id_cuenta_venta_retencion: null,
-    }))
-
-    return {
-        id: `order-${pedido.id}`,
-        id_backend: pedido.id,
-        id_ubicacion: pedido.id_ubicacion,
-        id_bodega: pedido.id_bodega,
-        id_venta: pedido.id_venta,
-        id_cliente: pedido.id_cliente,
-        cliente: pedido.cliente,
-        bodega: pedido.bodega,
-        ubicacion: pedido.ubicacion,
-        ubicacion_nombre: pedido.cliente?.nombre_completo || "Pedido Mostrador",
-        productos,
-        subtotal: Number.parseFloat(pedido.subtotal),
-        iva: Number.parseFloat(pedido.total_iva),
-        retencion: Number.parseFloat(pedido.total_rete_fuente),
-        porcentaje_retencion: Number.parseFloat(pedido.porcentaje_rete_fuente),
-        total: Number.parseFloat(pedido.total_factura),
-        fecha: pedido.created_at,
-        // Se usa el estado de la API para determinar "pendiente" o "completado"
-        estado: pedido.estado === 1 && pedido.id_venta === null ? "pendiente" : "completado"
-    }
-}
 
 // Información de estado (mejorada)
 const getEstadoInfo = (estado: number, idVenta: number | null) => {
@@ -130,8 +88,7 @@ const getEstadoInfo = (estado: number, idVenta: number | null) => {
     }
 }
 
-export function OrdersTableView({ orders, onSelectOrder, onDeleteOrder, onClose }: OrdersTableViewProps) {
-    const { getToken } = useAuthStorage();
+export function OrdersTableView({ orders, onSelectOrder, onDeleteOrder, onDevolver, onClose, permisos }: OrdersTableViewProps) {
     const [pedidos, setPedidos] = useState<Pedido[]>([])
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
@@ -187,7 +144,7 @@ export function OrdersTableView({ orders, onSelectOrder, onDeleteOrder, onClose 
     const eliminarOrden = (order: Order) => {
         if (order && order.id_backend) {
             onClose()
-            onDeleteOrder(order.id_backend)
+            onDeleteOrder(order)
         }
     }
 
@@ -198,7 +155,7 @@ export function OrdersTableView({ orders, onSelectOrder, onDeleteOrder, onClose 
 
     // Combinar pedidos de API con orders locales
     const allOrders = useMemo(() => {
-        const apiOrders = pedidos.map(mapPedidoToOrder)
+        const apiOrders = pedidos.map(aPedido)
         const localOrders = orders.filter(order =>
             !pedidos.some(pedido => order.id_backend === pedido.id)
         )
@@ -233,19 +190,13 @@ export function OrdersTableView({ orders, onSelectOrder, onDeleteOrder, onClose 
     const totalPages = Math.ceil(totalRecords / perPage)
 
     const imprimirOrden = (order: Order) => {
-        let pdfUrl = '';
-        const token = getToken();
-
-        if (order.estado === "completado" && order.id_venta) {
-            pdfUrl = `https://app.portafolioerp.com/pos/venta-print/${token}/${order.id_venta}`;
-        } else if (order.id_backend) {
-            pdfUrl = `https://app.portafolioerp.com/pos/pedido-print/${token}/${order.id_backend}`;
-        } else {
-            return;
-        }
-
-        window.open(pdfUrl, '_blank');
+        if (order.id_venta) imprimir("venta", order.id_venta)
+        else if (order.id_backend) imprimir("pedido", order.id_backend)
     };
+
+    // Lo facturado se devuelve con nota crédito, no se elimina
+    const sePuedeEliminar = (order: Order) =>
+        !!order.id_backend && order.estado === "pendiente" && (permisos.eliminar || !order.productos.length)
 
     // Componente de Fila de Tabla
     const TableRow = ({ order }: { order: Order }) => {
@@ -325,15 +276,27 @@ export function OrdersTableView({ orders, onSelectOrder, onDeleteOrder, onClose 
                     >
                         <Eye className="h-4 w-4" />
                     </Button>
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => order.id_backend ? eliminarOrden(order) : null}
-                        title="Eliminar Pedido"
-                        className="text-destructive hover:bg-destructive/10"
-                    >
-                        <Trash2 className="h-4 w-4" />
-                    </Button>
+                    {order.id_venta && permisos.devolver ? (
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => onDevolver(order.id_venta!)}
+                            title="Devolver productos"
+                        >
+                            <Undo2 className="h-4 w-4" />
+                        </Button>
+                    ) : (
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            onClick={() => eliminarOrden(order)}
+                            disabled={!sePuedeEliminar(order)}
+                            title="Eliminar Pedido"
+                            className="text-destructive hover:bg-destructive/10"
+                        >
+                            <Trash2 className="h-4 w-4" />
+                        </Button>
+                    )}
                 </div>
             </div>
         )
@@ -395,21 +358,29 @@ export function OrdersTableView({ orders, onSelectOrder, onDeleteOrder, onClose 
                     <Button
                         variant="outline"
                         size="sm"
-                        onClick={() => onSelectOrder(order)}
+                        onClick={() => setearOrden(order)}
                         className="gap-1"
                     >
                         <Eye className="h-4 w-4" />
                         Ver
                     </Button>
-                    <Button
-                        variant="destructive"
-                        size="sm"
-                        onClick={() => order.id_backend ? eliminarOrden(order) : null}
-                        className="gap-1"
-                    >
-                        <Trash2 className="h-4 w-4" />
-                        Eliminar
-                    </Button>
+                    {order.id_venta && permisos.devolver ? (
+                        <Button variant="outline" size="sm" onClick={() => onDevolver(order.id_venta!)} className="gap-1">
+                            <Undo2 className="h-4 w-4" />
+                            Devolver
+                        </Button>
+                    ) : (
+                        <Button
+                            variant="destructive"
+                            size="sm"
+                            onClick={() => eliminarOrden(order)}
+                            disabled={!sePuedeEliminar(order)}
+                            className="gap-1"
+                        >
+                            <Trash2 className="h-4 w-4" />
+                            Eliminar
+                        </Button>
+                    )}
                 </CardFooter>
             </Card>
         )
