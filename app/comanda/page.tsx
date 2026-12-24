@@ -38,7 +38,7 @@ const COLUMNAS: { estado: EstadoComanda; titulo: string; accion: string }[] = [
  * Cada equipo elige qué ubicaciones atiende y si imprime el tiquete de cada comanda nueva.
  */
 function PantallaComanda() {
-	const [empresa, setEmpresa] = useState<{ id: number; token: string } | null>(null)
+	const [empresa, setEmpresa] = useState<{ id: number } | null>(null)
 	const [comandas, setComandas] = useState<Comanda[]>([])
 	const [cargando, setCargando] = useState(true)
 	const [preferencias, setPreferencias] = useState<Preferencias>(() => leerPreferencias())
@@ -47,7 +47,7 @@ function PantallaComanda() {
 
 	useEffect(() => {
 		apiClient.get("/pos/validate")
-			.then(({ data }) => setEmpresa({ id: data.data.empresa.id, token: data.data.empresa.token_db }))
+			.then(({ data }) => setEmpresa({ id: data.data.empresa.id }))
 			.catch(() => {})
 	}, [])
 
@@ -79,7 +79,6 @@ function PantallaComanda() {
 
 	const canal = useRealtimeOrders({
 		idEmpresa: empresa?.id ?? null,
-		empresaToken: empresa?.token ?? null,
 		onEvent: () => {},
 		onReconectado: cargar,
 		onComanda: data => {

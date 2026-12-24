@@ -9,7 +9,7 @@ import { PaymentModal } from "@/components/payment-modal"
 import { OrdersTableView } from "@/components/orders-table-view"
 import { useTheme } from "@/components/theme-provider"
 import { useAuthStorage } from '@/hooks/useAuthStorage'
-import { useRealtimeOrders, type AvisoPedido } from '@/hooks/useRealtimeOrders'
+import { useRealtimeOrders, type AvisoPedido, type CanalPedidos } from '@/hooks/useRealtimeOrders'
 import { avisarCambioDeCatalogo } from '@/hooks/useCatalogo'
 import { useEvento } from '@/hooks/useEvento'
 import { useColaPedidos } from '@/hooks/useColaPedidos'
@@ -491,9 +491,8 @@ function POSContent() {
 	}, [quitar, quitarPedido]);
 
 	/** Lo que avisa el ERP cuando otra caja cambia un pedido. Con el canal privado el pedido viene en el aviso. */
-	const handleRealtimeEvent = useCallback(async (data: AvisoPedido, canal: 'privado' | 'publico') => {
-		// En el canal de antes llegan también los avisos propios. En el privado el ERP ya no los manda (X-Socket-ID)
-		if (canal === 'publico' && data.usuario_id === getUser()?.id) return;
+	const handleRealtimeEvent = useCallback(async (data: AvisoPedido) => {
+		// Los avisos propios no llegan: el ERP los excluye por el X-Socket-ID
 
 		if (data.actualizado) {
 			const vista = versiones.current.get(data.id_pedido);
@@ -536,11 +535,10 @@ function POSContent() {
 		ponerPedido(fresco);
 		// El activo también trae su cliente, bodega y mesa, por si los cambió la otra caja
 		if (currentOrderRef.current?.id === fresco.id) activarPedido(fresco);
-	}, [activarPedido, cerradoEnOtraCaja, getUser, pendiente, ponerPedido]);
+	}, [activarPedido, cerradoEnOtraCaja, pendiente, ponerPedido]);
 
 	const canalPedidos = useRealtimeOrders({
 		idEmpresa: empresa?.id ?? null,
-		empresaToken,
 		onEvent: handleRealtimeEvent,
 		onReconectado: refreshOrders,
 		// Otra caja envió a cocina un pedido que esta tiene: se pone al día lo enviado
@@ -1534,7 +1532,7 @@ function Reloj() {
 }
 
 /** Si las otras cajas se ven al instante. Sin conexión, los pedidos se siguen guardando y se ponen al día al volver. */
-function EnVivo({ canal }: { canal: 'privado' | 'publico' | 'sin-conexion' }) {
+function EnVivo({ canal }: { canal: CanalPedidos }) {
 	const enVivo = canal !== 'sin-conexion'
 	return (
 		<span
