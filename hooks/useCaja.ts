@@ -14,7 +14,8 @@ export interface ResumenCaja {
 	ventas: number
 	total_ventas: number
 	propinas: number
-	formas: { nombre: string; valor: number; ventas: number; efectivo: boolean }[]
+	/** id y devuelto no vienen en las cajas cerradas antes del cuadre por medio de pago. */
+	formas: { id?: number; nombre: string; valor: number; ventas: number; devuelto?: number; efectivo: boolean }[]
 	efectivo: number
 	devoluciones: number
 	total_devoluciones: number
@@ -22,6 +23,14 @@ export interface ResumenCaja {
 	entradas: number
 	salidas: number
 	esperado: number
+}
+
+export interface MedioContado {
+	id: number
+	nombre: string
+	esperado: number
+	contado: number | null
+	diferencia: number | null
 }
 
 export interface TurnoCaja {
@@ -39,6 +48,10 @@ export interface TurnoCaja {
 	resumen: ResumenCaja | null
 	contado: number | null
 	diferencia: number | null
+	/** Cuadre de los medios distintos al efectivo. contado null = no se contó. */
+	otros_medios?: MedioContado[] | null
+	/** De una caja abierta: qué medios contar al cerrar, sin valores. */
+	medios_a_contar?: { id: number; nombre: string; ventas: number }[]
 	observacion: string | null
 	avisos: string[]
 }

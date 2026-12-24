@@ -1,14 +1,14 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import { AlertTriangle, ArrowDownToLine, ArrowLeft, ArrowUpFromLine, ChevronDown, History, Loader2, Lock, Minus, Plus, Printer, Vault } from "lucide-react"
+import { AlertTriangle, ArrowDownToLine, CreditCard, ArrowLeft, ArrowUpFromLine, ChevronDown, History, Loader2, Lock, Minus, Plus, Printer, Vault } from "lucide-react"
 import apiClient from "@/app/api/apiClient"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import type { EstadoCaja, TurnoCaja } from "@/hooks/useCaja"
+import type { EstadoCaja, MedioContado, TurnoCaja } from "@/hooks/useCaja"
 import { avisar } from "@/lib/avisar"
 import { imprimir } from "@/lib/imprimir"
 import { cn } from "@/lib/utils"
@@ -134,6 +134,7 @@ export function CajaModal({ caja, idBodega, pendientes, paraCobrar, onTurno, onA
 					{vista === "resultado" && elegida && (
 						<div className="space-y-4">
 							<Diferencia turno={elegida} />
+							<CuadreMedios medios={elegida.otros_medios} />
 							<Avisos avisos={elegida.avisos} />
 							<Resumen turno={elegida} />
 							<div className="flex gap-2">
@@ -252,6 +253,9 @@ function Cerrar({ turno, pendientes, enviando, onCerrar }: { turno: TurnoCaja; p
 	// Quien ya contó puede escribir solo el total
 	const [escrito, setEscrito] = useState<number | null>(null)
 	const [observacion, setObservacion] = useState("")
+	// Total del datáfono, de las transferencias, etc. Vacío = no se contó
+	const [otros, setOtros] = useState<Record<number, number | null>>({})
+	const medios = turno.medios_a_contar ?? []
 
 	const contados = BILLETES.filter(valor => cantidades[valor])
 	const hayConteo = contados.length > 0 || monedas !== null
@@ -266,7 +270,13 @@ function Cerrar({ turno, pendientes, enviando, onCerrar }: { turno: TurnoCaja; p
 		if (total === null) return
 		const billetes: Record<string, number> = Object.fromEntries(contados.map(valor => [valor, cantidades[valor]]))
 		if (monedas) billetes.monedas = monedas
-		onCerrar({ contado: total, billetes: hayConteo ? billetes : null, observacion: observacion.trim() || null })
+		const otrosContados = Object.fromEntries(medios.filter(m => otros[m.id] != null).map(m => [m.id, otros[m.id]]))
+		onCerrar({
+			contado: total,
+			billetes: hayConteo ? billetes : null,
+			otros: Object.keys(otrosContados).length ? otrosContados : null,
+			observacion: observacion.trim() || null,
+		})
 	}
 
 	const avisos = [...turno.avisos]
@@ -319,11 +329,32 @@ function Cerrar({ turno, pendientes, enviando, onCerrar }: { turno: TurnoCaja; p
 				</div>
 			</div>
 
+			{medios.length > 0 && (
+				<div className="space-y-2">
+					<div>
+						<h4 className="text-sm font-semibold">Otros medios de pago</h4>
+						<p className="text-xs text-muted-foreground">Escribe el total del cierre del datáfono o lo que llegó por transferencia. Si no lo tienes, déjalo vacío.</p>
+					</div>
+					{medios.map(medio => (
+						<div key={medio.id} className="flex items-center gap-3">
+							<Label htmlFor={`medio-${medio.id}`} className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+								<CreditCard className="h-4 w-4 shrink-0 text-muted-foreground" />
+								<span className="truncate">{medio.nombre}</span>
+								<span className="shrink-0 text-xs text-muted-foreground">({medio.ventas} {medio.ventas === 1 ? "venta" : "ventas"})</span>
+							</Label>
+							<div className="w-44">
+								<CampoPesos id={`medio-${medio.id}`} valor={otros[medio.id] ?? null} onCambio={valor => setOtros(actual => ({ ...actual, [medio.id]: valor }))} className="h-10 text-right" />
+							</div>
+						</div>
+					))}
+				</div>
+			)}
+
 			<Textarea placeholder="Observación (opcional)" value={observacion} maxLength={500} rows={2} onChange={e => setObservacion(e.target.value)} />
 
 			<Button className="w-full" disabled={total === null || enviando} onClick={guardar}>
 				{enviando ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Lock className="mr-2 h-4 w-4" />}
-				Cerrar caja{total !== null && ` con ${pesos(total)}`}
+				Cerrar caja{total !== null && ` con ${pesos(total)} en efectivo`}
 			</Button>
 			<p className="text-center text-xs text-muted-foreground">Una caja cerrada no se puede volver a abrir ni cambiar.</p>
 		</div>
@@ -333,11 +364,43 @@ function Cerrar({ turno, pendientes, enviando, onCerrar }: { turno: TurnoCaja; p
 function Diferencia({ turno }: { turno: TurnoCaja }) {
 	const diferencia = turno.diferencia ?? 0
 	const cuadro = Math.abs(diferencia) < 1
+	const conOtros = !!turno.otros_medios?.length
 
 	return (
 		<div className={cn("rounded-lg border p-4 text-center", cuadro ? "border-success-line bg-success-soft" : diferencia < 0 ? "border-destructive-line bg-destructive-soft" : "border-warning-line bg-warning-soft")}>
-			<p className="text-2xl font-bold tabular-nums">{cuadro ? "La caja cuadró" : `${diferencia < 0 ? "Faltan" : "Sobran"} ${pesos(Math.abs(diferencia))}`}</p>
+			{conOtros && <p className="text-xs font-semibold uppercase tracking-[0.06em] text-muted-foreground">Efectivo</p>}
+			<p className="text-2xl font-bold tabular-nums">{cuadro ? (conOtros ? "El efectivo cuadró" : "La caja cuadró") : `${diferencia < 0 ? "Faltan" : "Sobran"} ${pesos(Math.abs(diferencia))}`}</p>
 			<p className="mt-1 text-sm text-muted-foreground">Debería haber {pesos(turno.resumen?.esperado ?? 0)} y contaste {pesos(turno.contado ?? 0)}</p>
+		</div>
+	)
+}
+
+/** Esperado contra contado de cada medio distinto al efectivo. */
+function CuadreMedios({ medios }: { medios?: MedioContado[] | null }) {
+	if (!medios?.length) return null
+
+	return (
+		<div className="overflow-hidden rounded-lg border">
+			<div className="grid grid-cols-[1fr_auto_auto_auto] gap-x-3 border-b bg-surface-2 px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.04em] text-muted-foreground">
+				<span>Medio</span>
+				<span className="w-20 text-right">Esperado</span>
+				<span className="w-20 text-right">Contado</span>
+				<span className="w-24 text-right">Diferencia</span>
+			</div>
+			{medios.map(medio => {
+				const diferencia = medio.diferencia === null ? null : Math.round(medio.diferencia)
+				return (
+					<div key={medio.id} className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 border-b px-3 py-2 text-sm last:border-b-0">
+						<span className="truncate font-medium">{medio.nombre}</span>
+						<span className="w-20 text-right tabular-nums">{pesos(medio.esperado)}</span>
+						<span className="w-20 text-right tabular-nums">{medio.contado === null ? "—" : pesos(medio.contado)}</span>
+						<span className={cn("w-24 text-right text-[13px] font-semibold tabular-nums",
+							diferencia === null ? "font-normal text-muted-foreground" : !diferencia ? "text-success" : diferencia < 0 ? "text-destructive" : "text-warning")}>
+							{diferencia === null ? "Sin contar" : !diferencia ? "Cuadró" : `${diferencia < 0 ? "Faltan" : "Sobran"} ${pesos(Math.abs(diferencia))}`}
+						</span>
+					</div>
+				)
+			})}
 		</div>
 	)
 }
@@ -446,7 +509,8 @@ function Historial({ administra, onCerrar }: { administra: boolean; onCerrar: (t
 							<div className="space-y-3 pb-4">
 								<Avisos avisos={turno.avisos} />
 								<Resumen turno={turno} />
-								{turno.contado !== null && <Fila texto="Contado" valor={turno.contado} fuerte />}
+								{turno.contado !== null && <Fila texto="Efectivo contado" valor={turno.contado} fuerte />}
+								<CuadreMedios medios={turno.otros_medios} />
 								{turno.cerrado_por && <p className="text-xs text-muted-foreground">La cerró {turno.cerrado_por}</p>}
 								{turno.abierta
 									? <Button size="sm" className="w-full" onClick={() => onCerrar(turno)}><Lock className="mr-2 h-4 w-4" /> Contar y cerrar</Button>

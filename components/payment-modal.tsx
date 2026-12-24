@@ -3,7 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { X, CreditCard, Smartphone, Building2, ArrowLeft, Loader2, Zap, Banknote, CheckCircle2, AlertTriangle, Delete, Plus, FileText, HandCoins } from "lucide-react"
+import { X, CreditCard, Smartphone, Building2, ArrowLeft, Loader2, Zap, Banknote, CheckCircle2, AlertTriangle, Delete, Plus, FileText, HandCoins, WifiOff } from "lucide-react"
 import type { Order } from "@/app/page"
 import apiClient from "@/app/api/apiClient"
 import { fechaDeHoy, nombreDePedido } from "@/lib/pedidos"
@@ -35,7 +35,12 @@ interface PaymentModalProps {
     onPayment: (paymentData: any) => void
     onClose: () => void
     porcentajePropina: number | null
+    /** Sin conexión con el ERP: se cobra igual, se entrega un recibo provisional y se factura al volver. */
+    sinConexion?: boolean
 }
+
+/** Medios de pago y resoluciones de la última vez que respondió el ERP: para cobrar sin conexión. */
+const LISTAS_GUARDADAS = "pos-cobro-listas"
 
 // --- Utilidades ---
 const formatCOP = (value: number): string =>
@@ -80,7 +85,9 @@ function sugerenciasDeEfectivo(falta: number): number[] {
 const BILLETES = [100000, 50000, 20000, 10000, 5000, 2000]
 
 // --- Componente ---
-export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: PaymentModalProps) {
+export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sinConexion = false }: PaymentModalProps) {
+    const [desdeEquipo, setDesdeEquipo] = useState(false)
+    const offline = sinConexion || desdeEquipo
     const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([])
     const [resolutions, setResolutions] = useState<Resolution[]>([])
     const [payments, setPayments] = useState<PaymentEntry[]>([])
@@ -114,26 +121,43 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
         const cargar = async () => {
             try {
                 setLoading(true)
-                const [pagos, resoluciones] = await Promise.all([
-                    apiClient.get('/forma-pago/combo-forma-pago?type=ventas'),
-                    apiClient.get('/resoluciones/combo-resoluciones'),
-                ])
+                let pagosLista: any[]
+                let resolucionesLista: any[]
+                try {
+                    if (sinConexion) throw new Error("sin conexión")
+                    const sinAviso = { sinAvisoDeConexion: true } as object
+                    const [pagos, resoluciones] = await Promise.all([
+                        apiClient.get('/forma-pago/combo-forma-pago?type=ventas', sinAviso),
+                        apiClient.get('/resoluciones/combo-resoluciones', sinAviso),
+                    ])
+                    pagosLista = pagos.data.data
+                    resolucionesLista = resoluciones.data.data
+                    localStorage.setItem(LISTAS_GUARDADAS, JSON.stringify({ pagos: pagosLista, resoluciones: resolucionesLista }))
+                } catch (errorDeRed: any) {
+                    // El ERP respondió con un error de verdad: no se cobra con datos viejos
+                    if (errorDeRed?.response) throw errorDeRed
+                    const guardadas = JSON.parse(localStorage.getItem(LISTAS_GUARDADAS) || "null")
+                    if (!guardadas) throw errorDeRed
+                    pagosLista = guardadas.pagos
+                    resolucionesLista = guardadas.resoluciones
+                    setDesdeEquipo(true)
+                }
 
-                const metodos: PaymentMethod[] = pagos.data.data.map((item: any) => ({ id: item.id, nombre: item.nombre, text: item.text }))
+                const metodos: PaymentMethod[] = pagosLista.map((item: any) => ({ id: item.id, nombre: item.nombre, text: item.text }))
                 // El efectivo primero: es lo más común en el mostrador
                 metodos.sort((a, b) => Number(esEfectivo(b)) - Number(esEfectivo(a)))
                 setPaymentMethods(metodos)
                 setSelectedMethod(metodos[0] || null)
 
                 // Las de notas débito (2) y crédito (3) no son para vender
-                const lista: Resolution[] = resoluciones.data.data
+                const lista: Resolution[] = resolucionesLista
                     .filter((item: any) => ![2, 3].includes(Number(item.tipo_resolucion)))
                     .map((item: any) => ({ id: item.id, nombre: item.nombre, prefijo: item.prefijo, consecutivo: item.consecutivo, text: item.text }))
                 setResolutions(lista)
                 if (lista.length > 0) setSelectedResolution(lista[0].id.toString())
             } catch (err) {
                 console.error(err)
-                setError("No se pudieron cargar los medios de pago. Revisa la conexión.")
+                setError("No se pudieron cargar los medios de pago. Sin conexión solo se puede cobrar en un equipo que ya haya cobrado antes con internet.")
             } finally {
                 setLoading(false)
             }
@@ -173,7 +197,8 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
     }
 
     const resolucion = resolutions.find(r => r.id.toString() === selectedResolution)
-    const numeroFactura = resolucion ? `${resolucion.prefijo}${resolucion.consecutivo}` : ""
+    // Sin conexión el número lo pone el ERP al facturar
+    const numeroFactura = offline ? "Al facturar" : resolucion ? `${resolucion.prefijo}${resolucion.consecutivo}` : ""
 
     const handleCompletePayment = async () => {
         if (remaining > 0 || payments.length === 0 || submitting) return
@@ -467,6 +492,13 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina }: P
                                         </div>
 
                                         <Teclado onTecla={teclear} />
+                                    </div>
+                                )}
+
+                                {offline && !error && (
+                                    <div className="flex items-start gap-2 rounded-xl border border-warning-line bg-warning-soft px-4 py-3 text-[13px] font-medium text-warning" role="status">
+                                        <WifiOff className="mt-0.5 h-4 w-4 shrink-0" />
+                                        Sin conexión: se entrega un recibo provisional y la factura sale sola cuando vuelva el internet.
                                     </div>
                                 )}
 

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback, useRef } from "react"
+import { useState, useEffect, useCallback, useMemo, useRef } from "react"
 import { useConfirmation } from "@/components/ConfirmationContext";
 import { Ubicacion } from '@/types/ubicacion';
 import { ProductGrid } from "@/components/product-grid"
@@ -18,9 +18,18 @@ import { ID_BUSCADOR, useAtajos } from '@/hooks/useAtajos'
 import { AvisoGuardado } from '@/components/aviso-guardado'
 import { CajaModal } from '@/components/caja-modal'
 import { DevolucionModal } from '@/components/devolucion-modal'
-import { avisar } from '@/lib/avisar'
+import { avisar, textoDeError } from '@/lib/avisar'
+import { pedirAutorizacion } from '@/lib/autorizacion'
+import { AutorizacionHost } from '@/components/autorizacion-host'
+import { DividirCuentaModal, type LineaADividir } from '@/components/dividir-cuenta-modal'
+import { BalanzaModal } from '@/components/balanza-modal'
+import { ponerConfigBalanza, type ConfigBalanza } from '@/lib/balanza'
+import { abrirPantallaCliente, enviarAlCliente, escucharCliente } from '@/lib/pantalla-cliente'
+import { useVentasSinConexion } from '@/hooks/useVentasSinConexion'
+import { imprimirReciboProvisional } from '@/lib/recibo-provisional'
+import { VentasPorFacturar } from '@/components/ventas-por-facturar'
 import { abrirImpresion } from '@/lib/imprimir'
-import { aPedido, calcularLinea, calcularTotales, totalesDelErp } from '@/lib/pedidos'
+import { aPedido, calcularLinea, calcularTotales, formatoPeso as formatoPesoCorto, totalesDelErp } from '@/lib/pedidos'
 import {
 	Sun,
 	Moon,
@@ -38,6 +47,8 @@ import {
 	Undo2,
 	Keyboard,
 	Check,
+	Scale,
+	MonitorSmartphone,
 } from "lucide-react"
 import { useAuth } from "@/contexts/AuthContext"
 import ProtectedRoute from "@/components/sistem/ProtectedRoute"
@@ -55,7 +66,7 @@ import { OrdersManagerPanel } from "@/components/OrdersManagerPanel"
 import { PestanasPedidos, type VistaPrincipal } from "@/components/pestanas-pedidos"
 import { MapaUbicaciones } from "@/components/mapa-ubicaciones"
 import { useUbicaciones } from "@/hooks/useUbicaciones"
-import { enviarComanda, enviadoDelPedido, guardarComandaEnCaja, imprimirComanda, leerComandaEnCaja, type ComandaEnCaja } from "@/lib/comanda"
+import { cambiarEstado, comandasVigentes, enviarComanda, enviadoDelPedido, guardarComandaEnCaja, imprimirComandas, leerComandaEnCaja, sonarComanda, type Comanda, type ComandaEnCaja, type EstadoComanda } from "@/lib/comanda"
 import { Input } from "@/components/ui/input";
 
 // --- INTERFACES ---
@@ -104,6 +115,8 @@ export interface OrderItem {
 	id_cuenta_venta_iva: number | null
 	id_cuenta_venta_descuento: number | null
 	id_cuenta_venta_retencion: number | null
+	/** Pases de la clave de supervisor para el precio o el descuento de esta línea. El ERP los gasta al guardar. */
+	autorizaciones?: string[]
 }
 
 export interface Order {
@@ -225,6 +238,9 @@ interface ValidationConfig {
 	porcentaje_propina: number | null
 	/** No llega si el ERP no está actualizado. */
 	permisos?: Permisos
+	balanza?: ConfigBalanza | null
+	/** Administra la empresa: puede configurar la balanza. */
+	administra?: boolean
 }
 
 export interface Permisos {
@@ -292,6 +308,23 @@ function POSContent() {
 		guardarComandaEnCaja(nuevo);
 	};
 
+	// Mesa lista: el estado de cada comanda vigente, para saber qué pedidos tienen algo listo para entregar
+	const [estadoComandas, setEstadoComandas] = useState<Record<number, { id_pedido: number; estado: EstadoComanda }>>({});
+	const estadoComandasRef = useRef(estadoComandas);
+	estadoComandasRef.current = estadoComandas;
+	const cargarComandas = useCallback(() => {
+		comandasVigentes()
+			.then(lista => setEstadoComandas(Object.fromEntries(lista.map(c => [c.id, { id_pedido: c.id_pedido, estado: c.estado }]))))
+			.catch(() => { /* sin comandas en el ERP o sin conexión: no hay aviso de mesa lista */ });
+	}, []);
+	useEffect(() => {
+		if (isAuthenticated && usaComanda) cargarComandas();
+	}, [isAuthenticated, usaComanda, cargarComandas]);
+	const listos = useMemo(
+		() => new Set(Object.values(estadoComandas).filter(c => c.estado === 2).map(c => c.id_pedido)),
+		[estadoComandas]
+	);
+
 	useEffect(() => {
 		const checkScreen = () => setIsMobile(!window.matchMedia('(min-width: 1024px)').matches);
 		checkScreen();
@@ -347,6 +380,7 @@ function POSContent() {
 
 				setEmpresa(config.empresa)
 				setValidationConfig(config)
+				ponerConfigBalanza(config.balanza ?? null)
 				setIvaIncluido(estadoIvaInlucido || false)
 				setClienteDefecto(config.cliente)
 				setBodegaDefecto(config.bodega)
@@ -369,6 +403,13 @@ function POSContent() {
 			title: "Tu caja sigue abierta",
 			message: "Puedes salir y seguir después con la misma caja. Si ya terminaste, ciérrala antes de salir.",
 			confirmText: "Salir sin cerrarla",
+			cancelText: "Quedarme",
+		}))) return;
+		const porFacturar = sinConexion.ventas.length;
+		if (porFacturar && !(await confirmDialog.confirm({
+			title: `${porFacturar === 1 ? "Hay 1 venta" : `Hay ${porFacturar} ventas`} sin facturar`,
+			message: "Se cobraron sin conexión y siguen guardadas en este equipo. Se facturan cuando alguien de esta empresa vuelva a entrar aquí con internet.",
+			confirmText: "Salir igual",
 			cancelText: "Quedarme",
 		}))) return;
 		logout();
@@ -417,6 +458,10 @@ function POSContent() {
 		cambiarPedidos(pedidos => pedidos.filter(o => o.id !== id));
 		if (currentOrderRef.current?.id === id) activarPedido(ordersRef.current[0] ?? null);
 	}, [activarPedido, cambiarPedidos]);
+
+	// Ventas cobradas sin conexión: se facturan solas al volver el internet
+	const sinConexion = useVentasSinConexion(empresaToken);
+	const [cobroSinConexion, setCobroSinConexion] = useState(false);
 
 	const cola = useColaPedidos({
 		clave: empresaToken,
@@ -540,9 +585,27 @@ function POSContent() {
 	const canalPedidos = useRealtimeOrders({
 		idEmpresa: empresa?.id ?? null,
 		onEvent: handleRealtimeEvent,
-		onReconectado: refreshOrders,
+		onReconectado: () => {
+			refreshOrders();
+			if (usaComanda) cargarComandas();
+		},
 		// Otra caja envió a cocina un pedido que esta tiene: se pone al día lo enviado
 		onComanda: data => {
+			const recibida: Comanda | undefined = data.comanda;
+			if (usaComanda) {
+				// Muy grande para Pusher: llegó solo el id
+				if (!recibida) cargarComandas();
+				else {
+					const antes = estadoComandasRef.current[recibida.id]?.estado;
+					setEstadoComandas(actuales => ({ ...actuales, [recibida.id]: { id_pedido: recibida.id_pedido, estado: recibida.estado } }));
+					const esDeAqui = ordersRef.current.some(o => o.id_backend === recibida.id_pedido && o.estado === "pendiente");
+					if (recibida.estado === 2 && antes !== 2 && esDeAqui) {
+						avisar(`${recibida.ubicacion}: listo para entregar${recibida.estacion ? ` (${recibida.estacion})` : ""}`, "success", 8000);
+						sonarComanda();
+					}
+				}
+			}
+
 			const idPedido = data.comanda?.id_pedido;
 			const order = idPedido && ordersRef.current.find(o => o.id_backend === idPedido);
 			if (!order || data.tipo !== "comanda_creada") return;
@@ -813,25 +876,48 @@ function POSContent() {
 
 	const eliminarSinRepetir = async (order: Order) => {
 		const nombre = `${order.ubicacion?.nombre || order.ubicacion_nombre}${order.id_backend ? ` #${order.id_backend}` : ''}`;
+		const total = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(order.total);
+		const pedirClave = (idPedido: number) => pedirAutorizacion([{
+			accion: "eliminar",
+			id_pedido: idPedido,
+			detalle: `Pedido de ${nombre} por ${total}, con ${order.productos.length} producto${order.productos.length === 1 ? "" : "s"}.`,
+		}]).then(pases => pases?.[0] ?? null);
 
-		const isConfirmed = await confirmDialog.confirm({
-			title: "Eliminar pedido",
-			message: `¿Eliminar el pedido de ${nombre} por ${new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(order.total)}?`,
-			confirmText: "Sí, eliminar",
-			cancelText: "Cancelar",
-			confirmButtonVariant: 'destructive'
-		});
-
-		if (!isConfirmed) return;
+		// Sin permiso, la autorización del supervisor es la confirmación
+		let autorizacion: string | null = null;
+		if (!permisos.eliminar && order.id_backend && order.productos.length) {
+			autorizacion = await pedirClave(order.id_backend);
+			if (!autorizacion) return;
+		} else {
+			const isConfirmed = await confirmDialog.confirm({
+				title: "Eliminar pedido",
+				message: `¿Eliminar el pedido de ${nombre} por ${total}?`,
+				confirmText: "Sí, eliminar",
+				cancelText: "Cancelar",
+				confirmButtonVariant: 'destructive'
+			});
+			if (!isConfirmed) return;
+		}
 		setEliminandoId(order.id);
 
 		const idErp = (await cola.quitar(order.id)) ?? order.id_backend;
 
 		try {
-			if (idErp) await apiClient.delete('/pos/pedidos', { data: { id: idErp } });
+			if (idErp) {
+				try {
+					await apiClient.delete('/pos/pedidos', { data: { id: idErp, autorizacion }, sinAviso: true } as object);
+				} catch (error: any) {
+					// Se guardó en el ERP mientras se confirmaba, o los permisos cambiaron: se pide la clave y se reintenta
+					if (error?.response?.data?.pide_autorizacion !== 'eliminar') throw error;
+					autorizacion = await pedirClave(idErp);
+					if (!autorizacion) { refreshOrders(); return; }
+					await apiClient.delete('/pos/pedidos', { data: { id: idErp, autorizacion }, sinAviso: true } as object);
+				}
+			}
 			quitarPedido(order.id);
-		} catch (error) {
+		} catch (error: any) {
 			console.error('Error eliminando el pedido:', error);
+			avisar(textoDeError(error?.response?.data?.message) || "No se pudo eliminar el pedido.", "error");
 			refreshOrders();
 		}
 	};
@@ -853,16 +939,43 @@ function POSContent() {
 		const guardado = await cola.asegurar(order.id);
 
 		if (!guardado || !currentOrderRef.current?.id_backend) {
+			// Sin internet se cobra igual: recibo provisional y la factura sale al volver
+			if ((cola.estado.sinConexion || !navigator.onLine) && !cola.rechazado(order.id) && order.productos.length) {
+				setCobroSinConexion(true);
+				if (currentOrderRef.current?.id === order.id) setPagando(order.id);
+				return;
+			}
 			avisar('No se puede cobrar todavía: el pedido no está guardado en el servidor.', 'error', 8000);
 			return;
 		}
 
+		setCobroSinConexion(false);
 		if (currentOrderRef.current.id === order.id) setPagando(order.id);
+	};
+
+	/** Cobro sin conexión: queda en el equipo, el cliente se lleva un recibo provisional y se factura al volver. */
+	const cobrarSinConexion = async (order: Order, paymentData: any) => {
+		const idErp = (await cola.quitar(order.id)) ?? order.id_backend;
+		sinConexion.agregar({ id: order.id, order: { ...order, id_backend: idErp }, pago: paymentData, id_pedido: idErp });
+
+		setPagando(null);
+		setCobroSinConexion(false);
+		quitarPedido(order.id);
+		activarPedido(null);
+		if (clienteDefecto) setSelectedCliente(clienteDefecto);
+
+		const recibido = paymentData.pagos.reduce((suma: number, pago: any) => suma + pago.valor, 0);
+		const cambio = Math.round(recibido - order.total - (paymentData.propina || 0));
+		enviarAlCliente({ tipo: "cobro", total: order.total + (paymentData.propina || 0), recibido, cambio });
+		imprimirReciboProvisional(order, paymentData, empresa);
+		avisar(`Venta guardada sin conexión${cambio > 0 ? `. Cambio: $${cambio.toLocaleString('es-CO')}` : ""}. Se entregó un recibo provisional; la factura sale sola cuando vuelva el internet.`, 'warning', 12000);
 	};
 
 	const processPayment = async (paymentData: any) => {
 		const order = currentOrderRef.current;
 		if (!order) return;
+
+		if (cobroSinConexion || !order.id_backend) return cobrarSinConexion(order, paymentData);
 
 		try {
 			const { data } = await apiClient.post('/pos/venta', {
@@ -880,6 +993,7 @@ function POSContent() {
 
 			const recibido = paymentData.pagos.reduce((suma: number, pago: any) => suma + pago.valor, 0);
 			const cambio = Math.round(recibido - order.total - (paymentData.propina || 0));
+			enviarAlCliente({ tipo: "cobro", total: order.total + (paymentData.propina || 0), recibido, cambio });
 			avisar(cambio > 0 ? `Venta creada. Cambio: $${cambio.toLocaleString('es-CO')}` : 'Venta creada con éxito', 'success', cambio > 0 ? 12000 : 5000);
 
 			if (data.aviso_fe) {
@@ -909,7 +1023,9 @@ function POSContent() {
 					avisar('Se perdió la conexión y la venta no quedó guardada. Intenta cobrar de nuevo.', 'error', 12000);
 				}
 			} catch {
-				avisar('Sin conexión: no sabemos si la venta quedó guardada. Cuando vuelva, intenta cobrar otra vez; si ya había quedado, el sistema avisa y no la duplica.', 'warning', 25000);
+				// Se cayó el internet en pleno cobro: queda como venta sin conexión. Si el ERP alcanzó a facturarla,
+				// al volver responde que el pedido ya está facturado y no se repite
+				if (!error.response) cobrarSinConexion(order, paymentData);
 			}
 		}
 	};
@@ -997,6 +1113,88 @@ function POSContent() {
 	}, [usaComanda, idPedidoActual, idErpActual, enviados])
 
 	/** Manda a preparar lo nuevo del pedido actual. Primero se asegura de que el ERP tenga lo último. */
+	const [verBalanza, setVerBalanza] = useState(false);
+
+	// Pantalla para el cliente: lo que se le muestra en el segundo monitor
+	const mostrarAlCliente = useCallback(() => {
+		if (empresa) enviarAlCliente({
+			tipo: "empresa",
+			nombre: empresa.razon_social,
+			logo: empresa.logo ? `https://porfaolioerpbucket.nyc3.digitaloceanspaces.com/${empresa.logo}` : null,
+		});
+		const order = currentOrderRef.current;
+		if (!order || order.estado !== "pendiente") return enviarAlCliente({ tipo: "libre" });
+		enviarAlCliente({
+			tipo: "pedido",
+			nombre: order.ubicacion?.nombre || order.ubicacion_nombre,
+			productos: order.productos.map(p => ({ nombre: p.nombre.replace(/^[^\s-]+\s+-\s+/, ""), cantidad: p.cantidad, total: p.total })),
+			subtotal: order.subtotal,
+			iva: order.iva,
+			descuento: order.productos.reduce((suma, p) => suma + (p.descuento_valor || 0), 0),
+			total: order.total,
+		});
+	}, [empresa]);
+	useEffect(() => { mostrarAlCliente(); }, [currentOrder, mostrarAlCliente]);
+	// Una pantalla recién abierta pide lo que se está mostrando
+	useEffect(() => escucharCliente(mensaje => { if (mensaje.tipo === "hola") mostrarAlCliente(); }), [mostrarAlCliente]);
+
+	// Dividir la cuenta: el pedido que se está dividiendo
+	const [dividiendo, setDividiendo] = useState<Order | null>(null);
+
+	/** Pasa lo elegido a una cuenta nueva en la misma mesa y deja esa cuenta abierta para cobrarla. */
+	const alDividir = async (lineas: LineaADividir[]): Promise<boolean> => {
+		const order = dividiendo;
+		if (!order) return false;
+		const guardado = await cola.asegurar(order.id);
+		const idErp = ordersRef.current.find(o => o.id === order.id)?.id_backend;
+		if (!guardado || !idErp) {
+			avisar("No se puede dividir todavía: el pedido no está guardado en el servidor.", "error", 8000);
+			return false;
+		}
+		try {
+			const { data } = await apiClient.post(`/pos/pedidos/${idErp}/dividir`, { lineas, consecutivo: String(Date.now()) });
+			const original = aPedido(data.data.original);
+			const nuevo = aPedido(data.data.nuevo);
+			ponerPedido(original);
+			ponerPedido(nuevo);
+			activarPedido(nuevo);
+			// Lo enviado a cocina se trasladó con los productos
+			if (usaComanda) {
+				for (const pedido of [original, nuevo]) {
+					enviadoDelPedido(pedido.id_backend!).then(enviado => {
+						if (enviado) setEnviados(actuales => ({ ...actuales, [pedido.id]: enviado }));
+					});
+				}
+			}
+			avisar(`Cuenta dividida: la nueva queda abierta para cobrar (${formatoPesoCorto(nuevo.total)}).`, "success", 5000);
+			return true;
+		} catch {
+			return false; // apiClient ya mostró lo que respondió el ERP
+		}
+	};
+
+	/** El mesero entregó lo que la cocina tenía listo de este pedido. */
+	const alEntregado = useEvento(async () => {
+		const idPedido = currentOrderRef.current?.id_backend;
+		if (!idPedido) return;
+		const ids = Object.entries(estadoComandasRef.current)
+			.filter(([, c]) => c.id_pedido === idPedido && c.estado === 2)
+			.map(([id]) => Number(id));
+		if (!ids.length) return;
+
+		setEstadoComandas(actuales => {
+			const nuevos = { ...actuales };
+			ids.forEach(id => { nuevos[id] = { ...nuevos[id], estado: 3 }; });
+			return nuevos;
+		});
+		try {
+			await Promise.all(ids.map(id => cambiarEstado(id, 3)));
+		} catch {
+			avisar("No se pudo marcar como entregado. Intenta de nuevo.", "error");
+			cargarComandas();
+		}
+	});
+
 	const alEnviarComanda = useEvento(async () => {
 		const order = currentOrderRef.current
 		if (!order || order.estado !== "pendiente" || !order.productos.length || enviandoComanda) return
@@ -1008,11 +1206,15 @@ function POSContent() {
 				avisar("No se puede enviar a cocina todavía: el pedido no está guardado en el servidor.", "error", 8000)
 				return
 			}
-			const comanda = await enviarComanda(idErp)
-			setEnviados(actuales => ({ ...actuales, [order.id]: comanda.enviado }))
-			const lineas = comanda.detalles.length
-			avisar(`${comanda.numero > 1 ? `Adición ${comanda.numero - 1}` : "Comanda"} de ${comanda.ubicacion} enviada: ${lineas} ${lineas === 1 ? "línea" : "líneas"}.`, "success", 4000)
-			if (comandaCaja.imprimir) imprimirComanda(comanda)
+			const { comandas, enviado } = await enviarComanda(idErp)
+			setEnviados(actuales => ({ ...actuales, [order.id]: enviado }))
+			const lineas = comandas.reduce((suma, c) => suma + c.detalles.length, 0)
+			const primera = comandas[0]
+			const destino = comandas.some(c => c.estacion)
+				? comandas.map(c => c.estacion ?? "sin estación").join(" y ")
+				: primera.numero > 1 ? `adición ${primera.numero - 1}` : "cocina"
+			avisar(`${primera.ubicacion}: enviado a ${destino}, ${lineas} ${lineas === 1 ? "línea" : "líneas"}.`, "success", 4000)
+			if (comandaCaja.imprimir) imprimirComandas(comandas)
 		} catch {
 			// apiClient ya mostró lo que respondió el ERP
 		} finally {
@@ -1213,6 +1415,22 @@ function POSContent() {
 						</DropdownMenuItem>
 					</>
 				)}
+				<DropdownMenuSeparator />
+				<DropdownMenuItem onClick={abrirPantallaCliente}>
+					<MonitorSmartphone />
+					Pantalla para el cliente
+				</DropdownMenuItem>
+				{validationConfig?.administra && (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuLabel className="text-xs font-medium text-muted-foreground">Empresa</DropdownMenuLabel>
+						<DropdownMenuItem onClick={() => setVerBalanza(true)}>
+							<Scale />
+							Etiquetas de balanza
+							{validationConfig.balanza?.activa && <Check className="ml-auto" />}
+						</DropdownMenuItem>
+					</>
+				)}
 				<DropdownMenuItem onClick={() => setShowOrdersTable(true)} className="lg:hidden">
 					<ClipboardList />
 					Pedidos y ventas
@@ -1251,7 +1469,16 @@ function POSContent() {
 			porcentajePropina={porcentajePropina}
 			permisos={permisos}
 			onMoverUbicacion={listaUbicaciones.length ? alMoverUbicacion : undefined}
-			comanda={usaComanda ? { enviado: currentOrder ? enviados[currentOrder.id] ?? null : null, enviando: enviandoComanda, onEnviar: alEnviarComanda } : undefined}
+			onDividir={() => currentOrderRef.current && setDividiendo(currentOrderRef.current)}
+			comanda={usaComanda ? {
+				enviado: currentOrder ? enviados[currentOrder.id] ?? null : null,
+				enviando: enviandoComanda,
+				onEnviar: alEnviarComanda,
+				listas: currentOrder?.id_backend
+					? Object.values(estadoComandas).filter(c => c.id_pedido === currentOrder.id_backend && c.estado === 2).length
+					: 0,
+				onEntregado: alEntregado,
+			} : undefined}
 		/>
 	)
 
@@ -1281,6 +1508,7 @@ function POSContent() {
 					onMostrador={alMostrador}
 					onSinUbicacion={alSinUbicacion}
 					onCancelarMover={alCancelarMover}
+					listos={usaComanda ? listos : undefined}
 				/>
 			)}
 		</>
@@ -1297,6 +1525,7 @@ function POSContent() {
 			vista={verMapa ? "ubicaciones" : "productos"}
 			onVista={alCambiarVista}
 			ubicaciones={{ total: listaUbicaciones.length, ocupadas }}
+			listos={usaComanda ? listos : undefined}
 		/>
 	)
 
@@ -1367,6 +1596,7 @@ function POSContent() {
 					<div className="min-w-0 flex-1 sm:flex-none">{selectorBodega(isMobile)}</div>
 
 					<div className="ml-auto flex items-center gap-2">
+						<VentasPorFacturar ventas={sinConexion.ventas} onReintentar={() => sinConexion.facturar(true)} />
 						<EnVivo canal={canalPedidos} />
 						{estadoCaja}
 						{!isMobile && <Reloj />}
@@ -1503,10 +1733,27 @@ function POSContent() {
 				<PaymentModal
 					order={currentOrder}
 					onPayment={processPayment}
-					onClose={() => setPagando(null)}
+					onClose={() => { setPagando(null); setCobroSinConexion(false); }}
 					porcentajePropina={porcentajePropina}
+					sinConexion={cobroSinConexion}
 				/>
 			)}
+			{verBalanza && (
+				<BalanzaModal
+					actual={validationConfig?.balanza ?? null}
+					onGuardada={balanza => {
+						ponerConfigBalanza(balanza);
+						setValidationConfig(actual => actual && { ...actual, balanza });
+						setVerBalanza(false);
+					}}
+					onClose={() => setVerBalanza(false)}
+				/>
+			)}
+			{dividiendo && (
+				<DividirCuentaModal order={dividiendo} onDividir={alDividir} onClose={() => setDividiendo(null)} />
+			)}
+			{/* Clave de supervisor: la abren el editar línea y el eliminar pedido cuando falta el permiso */}
+			<AutorizacionHost />
 		</div>
 	)
 }

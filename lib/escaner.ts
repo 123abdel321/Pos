@@ -1,6 +1,7 @@
 import apiClient from "@/app/api/apiClient"
 import type { Producto } from "@/types/producto"
 import { buscarEnCatalogo, normalizar, type Catalogo } from "@/lib/catalogo"
+import { codigosDelPlu, leerEtiqueta } from "@/lib/balanza"
 
 export type Lectura =
 	| { tipo: "producto"; producto: Producto; cantidad: number }
@@ -32,6 +33,10 @@ export async function leer(texto: string, bodegaId: number, cargados: Producto[]
 	const codigo = (partes ? partes[2] : texto).trim()
 
 	if (!cantidad) return { tipo: "nada", mensaje: "La cantidad debe ser mayor que cero" }
+
+	// Etiqueta de balanza: el producto va por su PLU y la cantidad sale del peso o del precio impreso
+	const etiqueta = !partes ? leerEtiqueta(codigo) : null
+	if (etiqueta) return leerDeBalanza(etiqueta, bodegaId, cargados, catalogo)
 
 	const codigos = variantes(codigo)
 	const conCodigo = (lista: Producto[]) => lista.find(p => codigos.some(c => igual(p.codigo, c)))
@@ -68,6 +73,31 @@ export async function leer(texto: string, bodegaId: number, cargados: Producto[]
 	}
 
 	return { tipo: "nada", mensaje: `No hay ningún producto activo con el código ${codigo}` }
+}
+
+async function leerDeBalanza(
+	etiqueta: NonNullable<ReturnType<typeof leerEtiqueta>>,
+	bodegaId: number,
+	cargados: Producto[],
+	catalogo: Catalogo | null,
+): Promise<Lectura> {
+	const codigos = codigosDelPlu(etiqueta.plu)
+	const conCodigo = (lista: Producto[]) => lista.find(p => codigos.some(c => igual(p.codigo, c)))
+
+	let producto = conCodigo(cargados)
+		?? (catalogo ? codigos.map(c => catalogo.porCodigo.get(normalizar(c))).find(Boolean) : undefined)
+	for (const c of codigos) {
+		if (producto) break
+		producto = conCodigo(await consultar({ codigo: c, id_bodega: bodegaId }))
+	}
+	if (!producto) return { tipo: "nada", mensaje: `Etiqueta de balanza: no hay ningún producto con el código ${etiqueta.plu}` }
+
+	if (etiqueta.tipo === "peso") return { tipo: "producto", producto, cantidad: etiqueta.valor }
+
+	// Precio impreso: la cantidad es lo que alcanza con ese precio
+	const precio = Number(producto.precio)
+	if (!precio) return { tipo: "nada", mensaje: `${producto.nombre} no tiene precio: no se puede sacar el peso de la etiqueta` }
+	return { tipo: "producto", producto, cantidad: Math.round(etiqueta.valor / precio * 1000) / 1000 }
 }
 
 let audio: AudioContext | null = null

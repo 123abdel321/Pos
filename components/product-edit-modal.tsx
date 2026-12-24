@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { Check, Lock, X } from "lucide-react"
+import { Check, ShieldCheck, X } from "lucide-react"
 import type { OrderItem, Permisos } from "@/app/page"
+import { pedirAutorizacion, porcentajeAutorizable, type SolicitudAutorizacion } from "@/lib/autorizacion"
 
 interface ProductEditModalProps {
     ivaIncluido: boolean
@@ -124,9 +125,43 @@ export function ProductEditModal({ ivaIncluido, permisos, product, isOpen, onClo
         }
     }
 
-    const handleSave = () => {
+    const pesos = (valor: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 2 }).format(valor)
+
+    // Sin permiso se puede escribir igual: al guardar, un supervisor lo autoriza con su contraseña
+    const cambiaPrecio = !permisos.precio && product.costo > 0 && Math.abs(formData.costo - product.costo) > 0.009
+    const subeDescuento = !permisos.descuento && formData.descuento_valor > 0 && formData.descuento_porcentaje > product.descuento_porcentaje + 0.009
+    const pideAutorizacion = cambiaPrecio || subeDescuento
+    const [autorizando, setAutorizando] = useState(false)
+
+    const handleSave = async () => {
+        let autorizaciones = product.autorizaciones ?? []
+        if (pideAutorizacion) {
+            const solicitudes: SolicitudAutorizacion[] = []
+            if (cambiaPrecio) solicitudes.push({
+                accion: "precio",
+                id_producto: product.id_producto,
+                valor: formData.costo,
+                detalle: `${product.nombre}: de ${pesos(product.costo)} a ${pesos(formData.costo)}`,
+            })
+            if (subeDescuento) {
+                const porcentaje = porcentajeAutorizable(formData.descuento_porcentaje)
+                solicitudes.push({
+                    accion: "descuento",
+                    id_producto: product.id_producto,
+                    valor: porcentaje,
+                    detalle: `${porcentaje.toLocaleString("es-CO")}% en ${product.nombre} (${pesos(formData.descuento_valor)})`,
+                })
+            }
+            setAutorizando(true)
+            const pases = await pedirAutorizacion(solicitudes)
+            setAutorizando(false)
+            if (!pases) return
+            autorizaciones = [...autorizaciones, ...pases]
+        }
+
         const updatedProduct: OrderItem = {
             ...product,
+            autorizaciones: autorizaciones.length ? autorizaciones : undefined,
             cantidad: formData.cantidad,
             costo: formData.costo,
             descuento_porcentaje: formData.descuento_porcentaje,
@@ -195,14 +230,12 @@ export function ProductEditModal({ ivaIncluido, permisos, product, isOpen, onClo
                                 step="0.01"
                                 value={formData.costo}
                                 onChange={(e) => handleInputChange("costo", e.target.value)}
-                                disabled={!permisos.precio && product.costo > 0}
-                                title={permisos.precio ? undefined : "No tienes permiso para cambiar precios"}
                                 className={`${campo} cifra font-semibold`}
                             />
                         </div>
                     </div>
-                    {!permisos.precio && product.costo > 0 && (
-                        <p className="-mt-2 flex items-center gap-1.5 text-xs text-muted-foreground"><Lock className="h-3 w-3" /> Tu usuario no puede cambiar precios.</p>
+                    {cambiaPrecio && (
+                        <p className="-mt-2 flex items-center gap-1.5 text-xs font-medium text-warning"><ShieldCheck className="h-3.5 w-3.5" /> Cambiar el precio necesita autorización del supervisor.</p>
                     )}
 
                     {product.id_cuenta_venta_descuento ? (
@@ -218,8 +251,6 @@ export function ProductEditModal({ ivaIncluido, permisos, product, isOpen, onClo
                                         step="0.01"
                                         value={formData.descuento_porcentaje}
                                         onChange={(e) => handleInputChange("descuento_porcentaje", e.target.value)}
-                                        disabled={!permisos.descuento}
-                                        title={permisos.descuento ? undefined : "No tienes permiso para dar descuentos"}
                                         className={`${campo} cifra`}
                                     />
                                 </div>
@@ -232,14 +263,12 @@ export function ProductEditModal({ ivaIncluido, permisos, product, isOpen, onClo
                                         step="0.01"
                                         value={formData.descuento_valor}
                                         onChange={(e) => handleInputChange("descuento_valor", e.target.value)}
-                                        disabled={!permisos.descuento}
-                                        title={permisos.descuento ? undefined : "No tienes permiso para dar descuentos"}
                                         className={`${campo} cifra`}
                                     />
                                 </div>
                             </div>
-                            {!permisos.descuento && (
-                                <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground"><Lock className="h-3 w-3" /> Tu usuario no puede dar descuentos.</p>
+                            {subeDescuento && (
+                                <p className="mt-1.5 flex items-center gap-1.5 text-xs font-medium text-warning"><ShieldCheck className="h-3.5 w-3.5" /> Este descuento necesita autorización del supervisor.</p>
                             )}
                         </div>
                     ) : null}
@@ -269,9 +298,9 @@ export function ProductEditModal({ ivaIncluido, permisos, product, isOpen, onClo
                     </div>
                     <div className="grid grid-cols-[auto_1fr] gap-2">
                         <Button variant="outline" size="lg" onClick={onClose}>Cancelar</Button>
-                        <Button size="lg" onClick={handleSave}>
-                            <Check />
-                            Guardar cambios
+                        <Button size="lg" onClick={handleSave} disabled={autorizando}>
+                            {pideAutorizacion ? <ShieldCheck /> : <Check />}
+                            {pideAutorizacion ? "Pedir autorización y guardar" : "Guardar cambios"}
                         </Button>
                     </div>
                 </div>

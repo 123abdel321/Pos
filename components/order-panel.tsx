@@ -47,6 +47,8 @@ import {
     ArrowRightLeft,
     ChefHat,
     Check,
+    BellRing,
+    Split,
 } from "lucide-react"
 import { ProductEditModal } from "./product-edit-modal"
 import type { Order, OrderItem, Cliente, Bodega, Permisos } from "@/app/page"
@@ -77,10 +79,19 @@ interface OrderPanelProps {
     permisos: Permisos
     /** Abre el mapa para pasar el pedido a otra mesa. Sin ubicaciones en el ERP no llega. */
     onMoverUbicacion?: () => void
+    /** Pasar productos a una cuenta nueva en la misma mesa. */
+    onDividir?: () => void
     /** Sin esto la caja no usa comanda. enviado: lo que ya está en la comanda (null = no se sabe todavía). */
     /** La eliminación de este pedido está en curso: no se puede pedir otra vez. */
     eliminando?: boolean
-    comanda?: { enviado: Record<string, number> | null; enviando: boolean; onEnviar: () => void }
+    comanda?: {
+        enviado: Record<string, number> | null
+        enviando: boolean
+        onEnviar: () => void
+        /** Comandas de este pedido que la cocina marcó como listas. */
+        listas: number
+        onEntregado: () => void
+    }
 }
 
 // Interfaz para tipo de documento
@@ -107,6 +118,7 @@ function PanelDelPedido({
     porcentajePropina,
     permisos,
     onMoverUbicacion,
+    onDividir,
     comanda,
     eliminando = false,
 }: OrderPanelProps) {
@@ -535,6 +547,15 @@ function PanelDelPedido({
                                         {currentOrder.ubicacion ? "Pasar a otra mesa o ubicación" : "Asignar a una mesa"}
                                     </DropdownMenuItem>
                                 )}
+                                {onDividir && (
+                                    <DropdownMenuItem
+                                        onClick={onDividir}
+                                        disabled={!canAddProducts || currentOrder.productos.reduce((suma, p) => suma + p.cantidad, 0) < 2}
+                                    >
+                                        <Split />
+                                        Dividir la cuenta
+                                    </DropdownMenuItem>
+                                )}
                                 <DropdownMenuItem onClick={handleNewOrder} disabled={isMissingRequirements}>
                                     <Plus />
                                     Pedido nuevo
@@ -757,6 +778,21 @@ function PanelDelPedido({
                             <span className="text-[13px] font-semibold text-muted-foreground">Total</span>
                             <span className="cifra text-[28px] font-bold leading-none tracking-[-0.02em]">{formatPrice(currentOrder.total)}</span>
                         </div>
+
+                        {comanda && comanda.listas > 0 && (
+                            <div className="mt-3 flex items-center gap-3 rounded-xl border border-success-line bg-success-soft px-3 py-2.5" role="status">
+                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-success text-success-foreground">
+                                    <BellRing className="h-4 w-4" />
+                                </span>
+                                <span className="min-w-0 flex-1 text-[13px] leading-tight">
+                                    <span className="block font-semibold text-success">Listo en cocina</span>
+                                    <span className="block text-muted-foreground">{comanda.listas === 1 ? "Hay algo" : `Hay ${comanda.listas} envíos`} para entregar</span>
+                                </span>
+                                <Button size="sm" variant="success" onClick={comanda.onEntregado}>
+                                    <Check /> Entregado
+                                </Button>
+                            </div>
+                        )}
 
                         {canAddProducts && (
                             <>

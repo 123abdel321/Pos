@@ -1,7 +1,8 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ArrowLeft, Bell, BellOff, ChefHat, Clock, Printer, RotateCcw, Undo2 } from "lucide-react"
+import { ArrowLeft, Bell, BellOff, ChefHat, Clock, Printer, RotateCcw, Settings2, Undo2 } from "lucide-react"
+import { EditorEstaciones } from "@/components/editor-estaciones"
 import apiClient from "@/app/api/apiClient"
 import ProtectedRoute from "@/components/sistem/ProtectedRoute"
 import { useRealtimeOrders } from "@/hooks/useRealtimeOrders"
@@ -13,10 +14,12 @@ import {
 	guardarPreferencias,
 	imprimirComanda,
 	leCorresponde,
+	leerEstaciones,
 	leerPreferencias,
 	sinCodigo,
 	sonarComanda,
 	type Comanda,
+	type ConfigEstaciones,
 	type EstadoComanda,
 	type Preferencias,
 } from "@/lib/comanda"
@@ -35,7 +38,8 @@ const COLUMNAS: { estado: EstadoComanda; titulo: string; accion: string }[] = [
 
 /**
  * Pantalla de comanda para la cocina, la barra o donde se prepare.
- * Cada equipo elige qué ubicaciones atiende y si imprime el tiquete de cada comanda nueva.
+ * Cada equipo elige qué estaciones y ubicaciones atiende, y si imprime el tiquete de cada comanda nueva:
+ * así el equipo del bar, con su impresora, recibe solo las bebidas.
  */
 function PantallaComanda() {
 	const [empresa, setEmpresa] = useState<{ id: number } | null>(null)
@@ -44,6 +48,13 @@ function PantallaComanda() {
 	const [preferencias, setPreferencias] = useState<Preferencias>(() => leerPreferencias())
 	const [ahora, setAhora] = useState(() => Date.now())
 	const { ubicaciones } = useUbicaciones(true)
+	// null = el ERP todavía no tiene estaciones (sin actualizar): todo va junto, como antes
+	const [config, setConfig] = useState<ConfigEstaciones | null>(null)
+	const [editando, setEditando] = useState(false)
+
+	useEffect(() => {
+		leerEstaciones().then(setConfig).catch(() => setConfig(null))
+	}, [])
 
 	useEffect(() => {
 		apiClient.get("/pos/validate")
@@ -91,7 +102,7 @@ function PantallaComanda() {
 				? actuales.map(c => c.id === comanda.id ? comanda : c)
 				: [...actuales, comanda])
 
-			if (data.tipo === "comanda_creada" && leCorresponde(comanda, preferencias.tipos)) {
+			if (data.tipo === "comanda_creada" && leCorresponde(comanda, preferencias.tipos, preferencias.estaciones)) {
 				if (preferencias.sonido) sonarComanda()
 				if (preferencias.imprimir) imprimirComanda(comanda)
 			}
@@ -116,7 +127,14 @@ function PantallaComanda() {
 		return Array.from(vistos, ([id, nombre]) => ({ id, nombre }))
 	}, [ubicaciones])
 
-	const mias = comandas.filter(c => leCorresponde(c, preferencias.tipos))
+	// Estaciones para elegir: las configuradas y "" (lo de familias sin estación). Las que ya no existen no filtran
+	const estaciones = useMemo(() => config?.estaciones.length ? [...config.estaciones.map(e => e.nombre), ""] : [], [config])
+	const estacionesElegidas = preferencias.estaciones.filter(e => estaciones.includes(e))
+	const alternarEstacion = (nombre: string) => {
+		cambiarPreferencias({ estaciones: estacionesElegidas.includes(nombre) ? estacionesElegidas.filter(e => e !== nombre) : [...estacionesElegidas, nombre] })
+	}
+
+	const mias = comandas.filter(c => leCorresponde(c, preferencias.tipos, estacionesElegidas))
 	const entregadas = mias.filter(c => c.estado === 3).sort((a, b) => b.actualizada.localeCompare(a.actualizada)).slice(0, 8)
 
 	const alternarTipo = (id: number) => {
@@ -135,33 +153,37 @@ function PantallaComanda() {
 					<div>
 						<h1 className="text-[16px] font-semibold leading-tight">Comanda</h1>
 						<p className="text-xs text-muted-foreground">
-							{preferencias.tipos.length ? `Atiende: ${tipos.filter(t => preferencias.tipos.includes(t.id)).map(t => t.nombre).join(", ")}` : "Atiende todas las ubicaciones"}
+							{estacionesElegidas.length ? `${estacionesElegidas.map(e => e || "Sin estación").join(", ")} · ` : ""}
+							{preferencias.tipos.length ? `Atiende: ${tipos.filter(t => preferencias.tipos.includes(t.id)).map(t => t.nombre).join(", ")}` : "Todas las ubicaciones"}
 						</p>
 					</div>
 				</div>
 
+				{estaciones.length > 0 && (
+					<div className="sin-barra flex items-center gap-1.5 overflow-x-auto border-r pr-3" title="Qué estaciones atiende esta pantalla. Ninguna marcada = todas">
+						{estaciones.map(nombre => (
+							<Chip key={nombre || "-"} activo={estacionesElegidas.includes(nombre)} onClick={() => alternarEstacion(nombre)}>
+								{nombre || "Sin estación"}
+							</Chip>
+						))}
+					</div>
+				)}
+
 				{tipos.length > 1 && (
 					<div className="sin-barra flex gap-1.5 overflow-x-auto" title="Qué ubicaciones atiende esta pantalla. Ninguna marcada = todas">
-						{tipos.map(t => {
-							const activo = preferencias.tipos.includes(t.id)
-							return (
-								<button
-									key={t.id}
-									onClick={() => alternarTipo(t.id)}
-									aria-pressed={activo}
-									className={cn(
-										"flex h-8 shrink-0 items-center rounded-full border px-3 text-[12.5px] font-semibold transition-colors",
-										activo ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-secondary-foreground hover:border-primary"
-									)}
-								>
-									{t.nombre}
-								</button>
-							)
-						})}
+						{tipos.map(t => (
+							<Chip key={t.id} activo={preferencias.tipos.includes(t.id)} onClick={() => alternarTipo(t.id)}>{t.nombre}</Chip>
+						))}
 					</div>
 				)}
 
 				<div className="ml-auto flex items-center gap-2">
+					{config?.puede_configurar && (
+						<Interruptor activo={false} onClick={() => setEditando(true)} titulo="Configurar las estaciones de la empresa (Bar, Cocina…)">
+							<Settings2 className="h-4 w-4" />
+							<span className="hidden md:inline">Estaciones</span>
+						</Interruptor>
+					)}
 					<span className={cn("hidden items-center gap-1.5 text-[12px] font-semibold sm:flex", canal === "privado" ? "text-success" : "text-warning")}>
 						<span className="h-2 w-2 rounded-full bg-current" />
 						{canal === "privado" ? "En vivo" : "Sin tiempo real"}
@@ -214,6 +236,7 @@ function PantallaComanda() {
 									<Tarjeta
 										key={comanda.id}
 										comanda={comanda}
+										verEstacion={estacionesElegidas.length !== 1}
 										ahora={ahora}
 										accion={columna.accion}
 										onAvanzar={() => mover(comanda, (comanda.estado + 1) as EstadoComanda)}
@@ -239,12 +262,22 @@ function PantallaComanda() {
 					)
 				})}
 			</main>
+
+			{editando && config && (
+				<EditorEstaciones
+					config={config}
+					onGuardado={nueva => { setConfig(nueva); setEditando(false) }}
+					onClose={() => setEditando(false)}
+				/>
+			)}
 		</div>
 	)
 }
 
-function Tarjeta({ comanda, ahora, accion, onAvanzar, onVolver }: {
+function Tarjeta({ comanda, verEstacion, ahora, accion, onAvanzar, onVolver }: {
 	comanda: Comanda
+	/** La pantalla atiende varias estaciones: cada tarjeta dice de cuál es. */
+	verEstacion: boolean
 	ahora: number
 	accion: string
 	onAvanzar: () => void
@@ -276,6 +309,9 @@ function Tarjeta({ comanda, ahora, accion, onAvanzar, onVolver }: {
 					)}>
 						<Clock className="h-3 w-3" />{minutos} min
 					</span>
+					{verEstacion && comanda.estacion && (
+						<span className="rounded bg-foreground px-1.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wide text-background">{comanda.estacion}</span>
+					)}
 					{comanda.numero > 1 && (
 						<span className="rounded bg-primary px-1.5 py-0.5 text-[10.5px] font-bold uppercase tracking-wide text-primary-foreground">Adición {comanda.numero - 1}</span>
 					)}
@@ -316,6 +352,21 @@ function Tarjeta({ comanda, ahora, accion, onAvanzar, onVolver }: {
 				</button>
 			</footer>
 		</article>
+	)
+}
+
+function Chip({ activo, onClick, children }: { activo: boolean; onClick: () => void; children: React.ReactNode }) {
+	return (
+		<button
+			onClick={onClick}
+			aria-pressed={activo}
+			className={cn(
+				"flex h-8 shrink-0 items-center rounded-full border px-3 text-[12.5px] font-semibold transition-colors",
+				activo ? "border-primary bg-primary text-primary-foreground" : "border-border bg-card text-secondary-foreground hover:border-primary"
+			)}
+		>
+			{children}
+		</button>
 	)
 }
 

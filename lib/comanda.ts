@@ -19,6 +19,8 @@ export interface Comanda {
 	id_ubicacion: number | null
 	id_ubicacion_tipo: number | null
 	ubicacion: string
+	/** Bar, Cocina… null = productos de familias sin estación (o el ERP no tiene estaciones). */
+	estacion?: string | null
 	cliente: string | null
 	estado: EstadoComanda
 	creada: string
@@ -51,11 +53,42 @@ export function lineasPorEnviar(productos: { id_producto: number; concepto: stri
 // --- ERP ---
 
 /** Manda a preparar lo nuevo del pedido. La clave evita que un toque repetido cree dos comandas. */
-export async function enviarComanda(idPedido: number): Promise<Comanda & { enviado: Record<string, number> }> {
+export async function enviarComanda(idPedido: number): Promise<{ comandas: Comanda[]; enviado: Record<string, number> }> {
 	const clave = `${idPedido}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 	const { data } = await apiClient.post("/pos/comandas", { id_pedido: idPedido, clave })
-	return { ...data.data, enviado: Array.isArray(data.data.enviado) ? {} : data.data.enviado }
+	return {
+		// Con estaciones, una comanda por estación. Un ERP sin estaciones manda solo una
+		comandas: data.data.comandas ?? [data.data],
+		enviado: Array.isArray(data.data.enviado) ? {} : data.data.enviado,
+	}
 }
+
+// --- Estaciones (Bar, Cocina…): las configura quien administra la empresa ---
+
+export interface Estacion {
+	id?: number
+	nombre: string
+	familias: number[]
+}
+
+export interface ConfigEstaciones {
+	estaciones: Estacion[]
+	familias: { id: number; codigo: string; nombre: string }[]
+	puede_configurar: boolean
+}
+
+export async function leerEstaciones(): Promise<ConfigEstaciones> {
+	const { data } = await apiClient.get("/pos/comandas/estaciones", { sinAviso: true } as object)
+	return data.data
+}
+
+export async function guardarEstaciones(estaciones: Estacion[]): Promise<ConfigEstaciones> {
+	const { data } = await apiClient.put("/pos/comandas/estaciones", { estaciones: estaciones.map(e => ({ nombre: e.nombre.trim(), familias: e.familias })) })
+	return data.data
+}
+
+/** Para filtrar: la comanda sin estación cuenta como "". */
+export const claveEstacion = (comanda: Comanda) => comanda.estacion ?? ""
 
 export async function comandasVigentes(): Promise<Comanda[]> {
 	const { data } = await apiClient.get("/pos/comandas", { sinAvisoDeConexion: true } as object)
@@ -100,11 +133,13 @@ export interface Preferencias {
 	imprimir: boolean
 	/** Tipos de ubicación que atiende esta pantalla. Vacío = todos. 0 = Mostrador (sin ubicación). */
 	tipos: number[]
+	/** Estaciones que atiende esta pantalla, por nombre. Vacío = todas. "" = lo que no tiene estación. */
+	estaciones: string[]
 	sonido: boolean
 }
 
 const CLAVE = "pos-comanda-preferencias"
-const POR_DEFECTO: Preferencias = { imprimir: false, tipos: [], sonido: true }
+const POR_DEFECTO: Preferencias = { imprimir: false, tipos: [], estaciones: [], sonido: true }
 
 export function leerPreferencias(): Preferencias {
 	try {
@@ -118,9 +153,10 @@ export function guardarPreferencias(preferencias: Preferencias) {
 	localStorage.setItem(CLAVE, JSON.stringify(preferencias))
 }
 
-/** Si esta pantalla atiende la comanda, según los tipos de ubicación elegidos. */
-export const leCorresponde = (comanda: Comanda, tipos: number[]) =>
-	tipos.length === 0 || tipos.includes(comanda.id_ubicacion ? comanda.id_ubicacion_tipo ?? -1 : 0)
+/** Si esta pantalla atiende la comanda, según los tipos de ubicación y las estaciones elegidas. */
+export const leCorresponde = (comanda: Comanda, tipos: number[], estaciones: string[] = []) =>
+	(tipos.length === 0 || tipos.includes(comanda.id_ubicacion ? comanda.id_ubicacion_tipo ?? -1 : 0)) &&
+	(estaciones.length === 0 || estaciones.includes(claveEstacion(comanda)))
 
 // --- Tiquete ---
 
@@ -130,6 +166,11 @@ const escapar = (texto: string) => texto.replace(/[&<>"']/g, c => ({ "&": "&amp;
  * Imprime el tiquete de 80 mm desde un marco oculto: no abre ventanas.
  * Con Chrome abierto con --kiosk-printing sale directo a la impresora, sin preguntar.
  */
+/** Varias comandas (una por estación): se espacian para que el navegador no pise un tiquete con otro. */
+export function imprimirComandas(comandas: Comanda[]) {
+	comandas.forEach((comanda, i) => setTimeout(() => imprimirComanda(comanda), i * 1500))
+}
+
 export function imprimirComanda(comanda: Comanda) {
 	const hora = new Date(comanda.creada).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })
 	const lineas = comanda.detalles.map(d => `
@@ -143,6 +184,7 @@ export function imprimirComanda(comanda: Comanda) {
 		* { box-sizing: border-box; }
 		body { margin: 0; width: 74mm; font-family: Arial, Helvetica, sans-serif; color: #000; }
 		.lugar { font-size: 22px; font-weight: 800; text-align: center; }
+		.estacion { margin-bottom: 2px; font-size: 13px; font-weight: 800; letter-spacing: 2px; text-align: center; text-transform: uppercase; }
 		.adicion { margin: 4px 0; padding: 2px; border: 2px solid #000; text-align: center; font-size: 15px; font-weight: 800; }
 		.datos { display: flex; justify-content: space-between; font-size: 12px; border-bottom: 1px dashed #000; padding: 4px 0; margin-bottom: 6px; }
 		.linea { font-size: 16px; padding: 4px 0; border-bottom: 1px dotted #999; }
@@ -151,6 +193,7 @@ export function imprimirComanda(comanda: Comanda) {
 		.nota { font-size: 14px; font-weight: 700; padding-left: 10px; }
 		.pie { font-size: 11px; text-align: center; margin-top: 8px; }
 	</style></head><body>
+		${comanda.estacion ? `<div class="estacion">${escapar(comanda.estacion)}</div>` : ""}
 		<div class="lugar">${escapar(comanda.ubicacion)}</div>
 		${comanda.numero > 1 ? `<div class="adicion">ADICIÓN ${comanda.numero - 1}</div>` : ""}
 		<div class="datos"><span>Pedido #${comanda.id_pedido}</span><span>${hora}</span></div>

@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useMemo, useState } from "react"
-import { ArrowRightLeft, Clock, MapPin, Search, ShoppingBag, Store, X } from "lucide-react"
+import { ArrowRightLeft, Clock, MapPin, Search, ShoppingBag, Store, X, BellRing } from "lucide-react"
 import type { Order } from "@/app/page"
 import type { Ubicacion } from "@/types/ubicacion"
 import { Input } from "@/components/ui/input"
@@ -23,6 +23,8 @@ interface Props {
 	/** Moviendo: quitarle la mesa al pedido actual, que queda en el mostrador. */
 	onSinUbicacion: () => void
 	onCancelarMover: () => void
+	/** Pedidos (id del ERP) con algo listo en cocina para entregar. */
+	listos?: Set<number>
 }
 
 const SIN_TIPO = "Ubicaciones"
@@ -31,7 +33,7 @@ const SIN_TIPO = "Ubicaciones"
  * Las mesas, la barra y demás ubicaciones del ERP, agrupadas por su tipo.
  * Libre en verde, con pedido en ámbar (con total y tiempo), la del pedido actual en azul.
  */
-function Mapa({ ubicaciones, cargando, pedidos, pedidoActual, moviendo, onElegir, onMostrador, onSinUbicacion, onCancelarMover }: Props) {
+function Mapa({ ubicaciones, cargando, pedidos, pedidoActual, moviendo, onElegir, onMostrador, onSinUbicacion, onCancelarMover, listos }: Props) {
 	const ahora = useMinuto()
 	const [busqueda, setBusqueda] = useState("")
 	const [tipo, setTipo] = useState<string | null>(null)
@@ -149,6 +151,7 @@ function Mapa({ ubicaciones, cargando, pedidos, pedidoActual, moviendo, onElegir
 									pedido={pedidoEn.get(u.id) ?? null}
 									actual={!!pedidoActual && pedidoActual.id_ubicacion === u.id}
 									moviendo={moviendo}
+									listo={!!pedidoEn.get(u.id)?.id_backend && !!listos?.has(pedidoEn.get(u.id)!.id_backend!)}
 									ahora={ahora}
 									onElegir={onElegir}
 								/>
@@ -161,11 +164,12 @@ function Mapa({ ubicaciones, cargando, pedidos, pedidoActual, moviendo, onElegir
 	)
 }
 
-function Mesa({ ubicacion, pedido, actual, moviendo, ahora, onElegir }: {
+function Mesa({ ubicacion, pedido, actual, moviendo, listo, ahora, onElegir }: {
 	ubicacion: Ubicacion
 	pedido: Order | null
 	actual: boolean
 	moviendo: boolean
+	listo: boolean
 	ahora: number
 	onElegir: (ubicacion: Ubicacion) => void
 }) {
@@ -196,10 +200,16 @@ function Mesa({ ubicacion, pedido, actual, moviendo, ahora, onElegir }: {
 						<span className={cn("block truncate font-mono text-[10.5px]", actual ? "text-white/70" : "text-muted-foreground")}>{ubicacion.codigo}</span>
 					)}
 				</span>
-				<span className={cn(
-					"mt-1 h-2.5 w-2.5 shrink-0 rounded-full",
-					actual ? "bg-white" : pedido ? "bg-warning" : "bg-success"
-				)} />
+				{listo ? (
+					<span className="flex shrink-0 items-center gap-1 rounded-full bg-success px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-[0.04em] text-success-foreground shadow-xs" title="La cocina lo tiene listo para entregar">
+						<BellRing className="h-3 w-3 animate-pulse" /> Listo
+					</span>
+				) : (
+					<span className={cn(
+						"mt-1 h-2.5 w-2.5 shrink-0 rounded-full",
+						actual ? "bg-white" : pedido ? "bg-warning" : "bg-success"
+					)} />
+				)}
 			</span>
 
 			{pedido ? (

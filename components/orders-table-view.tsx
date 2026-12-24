@@ -183,7 +183,7 @@ export function OrdersTableView({ orders, onSelectOrder, onDeleteOrder, onDevolv
         onDeleteOrder(fila.order)
     }
     const sePuedeEliminar = (fila: Fila) =>
-        !!fila.order.id_backend && fila.estado === "abiertos" && (permisos.eliminar || !fila.order.productos.length)
+        !!fila.order.id_backend && fila.estado === "abiertos"
 
     /** Lo que hace Enter o el doble clic: abrir el abierto, imprimir el facturado. */
     const principal = (fila: Fila) => {

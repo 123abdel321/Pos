@@ -1,7 +1,7 @@
 "use client"
 
 import { memo, useEffect, useRef } from "react"
-import { LayoutGrid, MapPin, Plus, ShoppingBasket, Store } from "lucide-react"
+import { BellRing, LayoutGrid, MapPin, Plus, ShoppingBasket, Store } from "lucide-react"
 import type { Order } from "@/app/page"
 import { useMinuto } from "@/hooks/useUbicaciones"
 import { formatoPeso, haceCuanto, nombreDePedido } from "@/lib/pedidos"
@@ -21,13 +21,15 @@ interface Props {
 	vista: VistaPrincipal
 	onVista: (vista: VistaPrincipal) => void
 	ubicaciones: { total: number; ocupadas: number }
+	/** Pedidos (id del ERP) con algo listo en cocina para entregar. */
+	listos?: Set<number>
 }
 
 /**
  * Los pedidos abiertos como pestañas, igual que en un navegador: se cambia de uno a otro
  * sin perder lo que se estaba haciendo. Alt+1…9 salta a cada uno y F8 abre uno nuevo.
  */
-function Pestanas({ pedidos, idActual, cargandoId, pendienteDeEnvio, onElegir, onNuevo, vista, onVista, ubicaciones }: Props) {
+function Pestanas({ pedidos, idActual, cargandoId, pendienteDeEnvio, onElegir, onNuevo, vista, onVista, ubicaciones, listos }: Props) {
 	const ahora = useMinuto()
 	const fila = useRef<HTMLDivElement>(null)
 
@@ -45,7 +47,8 @@ function Pestanas({ pedidos, idActual, cargandoId, pendienteDeEnvio, onElegir, o
 					const cargando = order.id === cargandoId
 					const unidades = order.productos.reduce((suma, p) => suma + p.cantidad, 0)
 					const sinEnviar = !order.id_backend || pendienteDeEnvio(order.id)
-					const Icono = order.ubicacion ? MapPin : Store
+					const listo = !!order.id_backend && !!listos?.has(order.id_backend)
+					const Icono = listo ? BellRing : order.ubicacion ? MapPin : Store
 
 					return (
 						<button
@@ -66,7 +69,7 @@ function Pestanas({ pedidos, idActual, cargandoId, pendienteDeEnvio, onElegir, o
 							{activa && <span className="absolute inset-x-3 top-0 h-[3px] rounded-b-full bg-primary" />}
 							<span className={cn(
 								"relative flex h-7 w-7 shrink-0 items-center justify-center rounded-lg",
-								activa ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground group-hover:text-primary"
+								listo ? "bg-success text-success-foreground" : activa ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground group-hover:text-primary"
 							)}>
 								{cargando
 									? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
@@ -80,7 +83,7 @@ function Pestanas({ pedidos, idActual, cargandoId, pendienteDeEnvio, onElegir, o
 									{nombreDePedido(order)}
 								</span>
 								<span className="cifra block truncate text-[11px] leading-tight text-muted-foreground">
-									{cargando ? "Abriendo…" : <>{unidades ? `${formatoPeso(order.total)} · ` : "Vacío · "}{haceCuanto(order.fecha, ahora)}</>}
+									{cargando ? "Abriendo…" : listo ? <span className="font-semibold text-success">Listo para entregar</span> : <>{unidades ? `${formatoPeso(order.total)} · ` : "Vacío · "}{haceCuanto(order.fecha, ahora)}</>}
 								</span>
 							</span>
 							{i < 9 && (
