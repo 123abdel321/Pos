@@ -32,7 +32,23 @@ export const aUbicacion = (ubicacion: any): Ubicacion | null => ubicacion ? {
 	pedido: ubicacion.pedido ? { id: ubicacion.pedido.id, id_venta: ubicacion.pedido.id_venta } : null,
 } : null
 
-const ivaPorTasa = (productos: OrderItem[]) => productos.reduce((tasas, item) => {
+/** Cómo se llama el pedido en pantalla: su mesa o ubicación, o Mostrador. */
+export const nombreDePedido = (order: Pick<Order, "ubicacion">) => order.ubicacion?.nombre || "Mostrador"
+
+/** Hace cuánto se abrió: así se ve qué mesa lleva más tiempo esperando. */
+export function haceCuanto(fecha: string, ahora = Date.now()) {
+	const minutos = Math.max(0, Math.round((ahora - new Date(fecha).getTime()) / 60000))
+	if (minutos < 1) return "ahora"
+	if (minutos < 60) return `${minutos} min`
+	const horas = Math.floor(minutos / 60)
+	if (horas < 24) return `${horas} h${minutos % 60 ? ` ${minutos % 60} min` : ""}`
+	return new Date(fecha).toLocaleDateString("es-CO", { day: "2-digit", month: "short" })
+}
+
+export const formatoPeso = (valor: number) =>
+	new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(valor)
+
+const ivaPorTasa =(productos: OrderItem[]) => productos.reduce((tasas, item) => {
 	if (item.iva_porcentaje) tasas[item.iva_porcentaje] = (tasas[item.iva_porcentaje] || 0) + item.iva_valor
 	return tasas
 }, {} as { [tasa: number]: number })
@@ -69,7 +85,7 @@ export function aPedido(pedido: BackendPedido): Order {
 		cliente: aCliente(pedido.cliente),
 		bodega: aBodega(pedido.bodega),
 		ubicacion: aUbicacion(pedido.ubicacion),
-		ubicacion_nombre: pedido.cliente?.nombre_completo?.trim() || "Pedido Mostrador",
+		ubicacion_nombre: pedido.ubicacion?.nombre || "Mostrador",
 		productos,
 		fecha: pedido.created_at,
 		estado: pedido.estado === 1 && !pedido.id_venta ? "pendiente" : "completado",

@@ -86,16 +86,16 @@ export function CajaModal({ caja, idBodega, pendientes, paraCobrar, onTurno, onA
 
 	return (
 		<Dialog open onOpenChange={abierto => !abierto && !enviando && onClose()}>
-			<DialogContent className="flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-xl p-0" onOpenAutoFocus={e => e.preventDefault()}>
-				<DialogHeader className="flex-row items-center gap-2 space-y-0 border-b px-4 py-3 text-left">
+			<DialogContent className="flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-2xl p-0" onOpenAutoFocus={e => e.preventDefault()}>
+				<DialogHeader className="flex-row items-center gap-3 space-y-0 border-b px-5 py-4 text-left">
 					{vista === "inicio" || vista === "resultado"
-						? <Vault className="h-5 w-5 text-primary" />
+						? <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary"><Vault className="h-[18px] w-[18px]" /></span>
 						: (
 							<Button variant="ghost" size="icon" className="-ml-2 h-8 w-8" title="Volver" disabled={enviando} onClick={() => setVista("inicio")}>
 								<ArrowLeft className="h-4 w-4" />
 							</Button>
 						)}
-					<DialogTitle className="text-base">{titulo}</DialogTitle>
+					<DialogTitle className="text-[17px]">{titulo}</DialogTitle>
 					<DialogDescription className="sr-only">Apertura, retiros y cierre de la caja</DialogDescription>
 				</DialogHeader>
 
@@ -171,8 +171,8 @@ function Accion({ icono: Icono, texto, principal, onClick }: { icono: typeof Loc
 
 function Avisos({ avisos }: { avisos: string[] }) {
 	return avisos.map(aviso => (
-		<div key={aviso} className="flex gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-			<AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+		<div key={aviso} className="flex gap-2 rounded-lg border border-warning-line bg-warning-soft p-3 text-sm">
+			<AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
 			<span>{aviso}</span>
 		</div>
 	))
@@ -335,7 +335,7 @@ function Diferencia({ turno }: { turno: TurnoCaja }) {
 	const cuadro = Math.abs(diferencia) < 1
 
 	return (
-		<div className={cn("rounded-lg border p-4 text-center", cuadro ? "border-emerald-500/40 bg-emerald-500/10" : diferencia < 0 ? "border-destructive/40 bg-destructive/10" : "border-amber-500/40 bg-amber-500/10")}>
+		<div className={cn("rounded-lg border p-4 text-center", cuadro ? "border-success-line bg-success-soft" : diferencia < 0 ? "border-destructive-line bg-destructive-soft" : "border-warning-line bg-warning-soft")}>
 			<p className="text-2xl font-bold tabular-nums">{cuadro ? "La caja cuadró" : `${diferencia < 0 ? "Faltan" : "Sobran"} ${pesos(Math.abs(diferencia))}`}</p>
 			<p className="mt-1 text-sm text-muted-foreground">Debería haber {pesos(turno.resumen?.esperado ?? 0)} y contaste {pesos(turno.contado ?? 0)}</p>
 		</div>
@@ -434,9 +434,9 @@ function Historial({ administra, onCerrar }: { administra: boolean; onCerrar: (t
 								<span className="block truncate text-sm font-medium">{administra ? turno.usuario : `Caja #${turno.id}`}</span>
 								<span className="block text-xs text-muted-foreground">{fecha(turno.abierto_at)}{turno.cerrado_at && ` a ${fecha(turno.cerrado_at)}`}</span>
 							</span>
-							{turno.avisos.length > 0 && <AlertTriangle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />}
+							{turno.avisos.length > 0 && <AlertTriangle className="h-4 w-4 shrink-0 text-warning" />}
 							<span className={cn("shrink-0 text-sm font-semibold tabular-nums",
-								turno.abierta ? "text-primary" : !diferencia ? "text-emerald-600 dark:text-emerald-400" : diferencia < 0 ? "text-destructive" : "text-amber-600 dark:text-amber-400")}>
+								turno.abierta ? "text-primary" : !diferencia ? "text-success" : diferencia < 0 ? "text-destructive" : "text-warning")}>
 								{turno.abierta ? "Abierta" : !diferencia ? "Cuadró" : `${diferencia < 0 ? "Faltan" : "Sobran"} ${pesos(Math.abs(diferencia))}`}
 							</span>
 							<ChevronDown className={cn("h-4 w-4 shrink-0 text-muted-foreground transition-transform", abierto === turno.id && "rotate-180")} />

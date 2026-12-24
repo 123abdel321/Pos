@@ -1,19 +1,20 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { memo, useState, useEffect } from "react"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-import { Separator } from "@/components/ui/separator"
 import { Badge } from "@/components/ui/badge"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { imprimir } from "@/lib/imprimir"
+import { nombreDePedido } from "@/lib/pedidos"
+import { claveDeLinea, lineasPorEnviar } from "@/lib/comanda"
 import {
     Dialog,
     DialogContent,
     DialogHeader,
     DialogTitle,
     DialogFooter,
+    DialogDescription,
 } from "@/components/ui/dialog"
 import {
     Select,
@@ -27,18 +28,25 @@ import {
     Plus,
     Minus,
     ShoppingCart,
+    ShoppingBag,
     CreditCard,
     X,
-    Edit,
+    Pencil,
     User,
     Search,
-    ChevronLeft,
-    ChevronRight,
-    Warehouse,
-    ListOrdered,
     ChevronDown,
     Printer,
     UserPlus,
+    MapPin,
+    Receipt,
+    MoreHorizontal,
+    PanelRightClose,
+    PanelRightOpen,
+    ScanBarcode,
+    AlertTriangle,
+    ArrowRightLeft,
+    ChefHat,
+    Check,
 } from "lucide-react"
 import { ProductEditModal } from "./product-edit-modal"
 import type { Order, OrderItem, Cliente, Bodega, Permisos } from "@/app/page"
@@ -46,6 +54,7 @@ import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import apiClient from "@/app/api/apiClient"
@@ -66,6 +75,12 @@ interface OrderPanelProps {
     disableCollapse?: boolean
     porcentajePropina: number | null
     permisos: Permisos
+    /** Abre el mapa para pasar el pedido a otra mesa. Sin ubicaciones en el ERP no llega. */
+    onMoverUbicacion?: () => void
+    /** Sin esto la caja no usa comanda. enviado: lo que ya está en la comanda (null = no se sabe todavía). */
+    /** La eliminación de este pedido está en curso: no se puede pedir otra vez. */
+    eliminando?: boolean
+    comanda?: { enviado: Record<string, number> | null; enviando: boolean; onEnviar: () => void }
 }
 
 // Interfaz para tipo de documento
@@ -75,7 +90,7 @@ interface TipoDocumento {
     abreviatura: string
 }
 
-export function OrderPanel({
+function PanelDelPedido({
     currentOrder,
     onCompleteOrder,
     onNewOrder,
@@ -90,7 +105,10 @@ export function OrderPanel({
     ivaIncluido,
     disableCollapse = false,
     porcentajePropina,
-    permisos
+    permisos,
+    onMoverUbicacion,
+    comanda,
+    eliminando = false,
 }: OrderPanelProps) {
     // Inicializar colapsado en móvil, expandido en escritorio
     const [isExpanded, setIsExpanded] = useState(() => {
@@ -372,603 +390,559 @@ export function OrderPanel({
         }
     }
 
-    return (
-        <>
-            <div
-                className={`
-                    h-full flex flex-col border-l border-border bg-background/95 backdrop-blur-sm transition-all duration-300 ease-in-out flex-shrink-0 
-                    ${isExpanded ? "w-full lg:w-96" : "w-16"}
-                `}
-            >
-                {/* HEADER */}
-                <div className="p-2 border-b border-border flex-shrink-0">
-                    <div className="flex items-center justify-between">
-                        {isExpanded && (
-                            <div className="flex items-center gap-2">
-                                <ListOrdered className="h-4 w-4 text-primary" />
-                                <h2 className="text-sm font-semibold text-foreground truncate max-w-[150px]">
-                                    {currentOrder
-                                        ? currentOrder.ubicacion?.nombre ||
-                                          currentOrder.cliente?.nombre_completo ||
-                                          "Pedido Actual"
-                                        : "Pedido Actual"}
-                                </h2>
-                                {currentOrder?.id_backend && (
-                                    <Badge variant="secondary" className="text-[15px] px-1 py-0 h-4">
-                                        #{currentOrder.id_backend}
-                                    </Badge>
-                                )}
-                            </div>
-                        )}
-                        {!disableCollapse && (
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => setIsExpanded(!isExpanded)}
-                                className={`h-7 w-7 p-0 ${isExpanded ? "" : "mx-auto"}`}
-                                title={isExpanded ? "Colapsar Vista" : "Expandir Vista"}
-                            >
-                                {isExpanded ? <ChevronRight className="h-4 w-4" /> : <ChevronLeft className="h-4 w-4" />}
-                            </Button>
-                        )}
+    const unidades = currentOrder?.productos.reduce((suma, p) => suma + p.cantidad, 0) ?? 0
+    const nombrePedido = currentOrder
+        ? nombreDePedido(currentOrder)
+        : "Pedido"
+    const inicialesCliente = (selectedCliente?.nombre_completo || "")
+        .split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]).join("").toUpperCase() || "CF"
+    const totalConPropina = currentOrder && porcentajePropina
+        ? currentOrder.total + currentOrder.total * (porcentajePropina / 100)
+        : null
+
+    const buscadorClientes = (
+        <DropdownMenuContent align="start" className="w-[min(340px,calc(100vw-2rem))] p-1.5">
+            <div className="relative mb-1.5">
+                <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                    autoFocus
+                    placeholder="Nombre, documento o teléfono…"
+                    value={searchCliente}
+                    onChange={e => setSearchCliente(e.target.value)}
+                    onKeyDown={e => { if (e.key.length === 1) e.stopPropagation() }}
+                    className="h-9 pl-8 text-[13px]"
+                />
+            </div>
+            <div className="max-h-64 overflow-auto">
+                {loadingClientes ? (
+                    <div className="flex items-center justify-center gap-2 py-5 text-xs text-muted-foreground">
+                        <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/25 border-t-primary" />
+                        Buscando clientes…
                     </div>
-                </div>
-
-                {/* SELECTOR DE CLIENTE (solo cuando expandido) */}
-                {isExpanded && (
-                    <div className="p-2 border-b border-border flex-shrink-0">
-                        <div className="space-y-1">
-                            <div className="flex justify-between items-center">
-                                <label htmlFor="cliente-selector" className="text-[11px] font-medium">
-                                    Cliente {!selectedCliente && <span className="text-destructive">*</span>}
-                                </label>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-6 px-2 text-[10px] gap-1"
-                                    onClick={() => setShowCreateClienteModal(true)}
-                                >
-                                    <UserPlus className="h-3 w-3" />
-                                    Nuevo cliente
-                                </Button>
-                            </div>
-                            {selectedCliente ? (
-                                <div className="flex items-center justify-between p-1 border rounded bg-muted/30">
-                                    <div className="flex items-center gap-1">
-                                        <User className="h-3 w-3 text-muted-foreground" />
-                                        <div className="text-[11px] leading-tight">
-                                            <div className="font-medium truncate">
-                                                {selectedCliente.nombre_completo}
-                                            </div>
-                                            <div className="text-[10px] text-muted-foreground truncate">
-                                                {selectedCliente.telefono && (
-                                                    <>
-                                                        Tel: {selectedCliente.telefono}
-                                                        <br />
-                                                    </>
-                                                )}
-
-                                                {selectedCliente.email && (
-                                                    <>
-                                                        Mail: {selectedCliente.email}
-                                                    </>
-                                                )}
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={handleRemoveCliente}
-                                        className="h-4 w-4 p-0 text-destructive hover:text-destructive"
-                                    >
-                                        <X className="h-3 w-3" />
-                                    </Button>
-                                </div>
-                            ) : (
-                                <DropdownMenu>
-                                    <DropdownMenuTrigger asChild>
-                                        <Button
-                                            variant="outline"
-                                            className="w-full justify-between h-7 px-2 text-[11px]"
-                                            id="cliente-selector"
-                                        >
-                                            <div className="flex items-center gap-1">
-                                                <User className="h-3 w-3" />
-                                                <span>Seleccionar cliente</span>
-                                            </div>
-                                            <ChevronDown className="h-3 w-3" />
-                                        </Button>
-                                    </DropdownMenuTrigger>
-                                    <DropdownMenuContent className="w-64 p-1">
-                                        <div className="relative mb-1">
-                                            <Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
-                                            <Input
-                                                placeholder="Buscar cliente..."
-                                                value={searchCliente}
-                                                onChange={e => setSearchCliente(e.target.value)}
-                                                className="pl-6 h-6 text-xs"
-                                            />
-                                        </div>
-                                        <div className="max-h-44 overflow-auto">
-                                            {loadingClientes ? (
-                                                <div className="text-center py-2">
-                                                    <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary mx-auto" />
-                                                    <p className="text-[10px] mt-1 text-muted-foreground">
-                                                        Buscando clientes...
-                                                    </p>
-                                                </div>
-                                            ) : clientesResultado.length > 0 ? (
-                                                clientesResultado.map(cliente => (
-                                                    <DropdownMenuItem
-                                                        key={cliente.id}
-                                                        onClick={() => handleSelectCliente(cliente)}
-                                                        className="flex flex-col items-start p-2 mb-1 hover:bg-accent rounded"
-                                                    >
-                                                        <div className="font-medium text-[11px] leading-tight">
-                                                            {cliente.nombre_completo}
-                                                        </div>
-                                                        <div className="text-[10px] text-muted-foreground">
-                                                            {cliente.text}
-                                                        </div>
-                                                    </DropdownMenuItem>
-                                                ))
-                                            ) : searchCliente.trim() !== "" ? (
-                                                <div className="text-center py-2 text-muted-foreground text-[11px]">
-                                                    Sin resultados
-                                                </div>
-                                            ) : (
-                                                <div className="text-center py-2 text-muted-foreground text-[11px]">
-                                                    Empieza a escribir para buscar clientes...
-                                                </div>
-                                            )}
-                                        </div>
-                                    </DropdownMenuContent>
-                                </DropdownMenu>
-                            )}
-                        </div>
+                ) : clientesResultado.length > 0 ? (
+                    clientesResultado.map(cliente => (
+                        <DropdownMenuItem
+                            key={cliente.id}
+                            onClick={() => handleSelectCliente(cliente)}
+                            className="items-start gap-2.5 py-2"
+                        >
+                            <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-muted text-[10.5px] font-bold text-muted-foreground">
+                                {cliente.nombre_completo?.split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]).join("").toUpperCase()}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[13px] font-semibold">{cliente.nombre_completo}</span>
+                                <span className="block truncate text-[11.5px] text-muted-foreground">{cliente.text}</span>
+                            </span>
+                        </DropdownMenuItem>
+                    ))
+                ) : (
+                    <div className="px-2 py-5 text-center text-xs text-muted-foreground">
+                        {searchCliente.trim() !== "" ? "No hay clientes con ese dato" : "Escribe para buscar en los terceros del ERP"}
                     </div>
                 )}
+            </div>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={() => setShowCreateClienteModal(true)} className="font-semibold text-primary focus:text-primary">
+                <UserPlus />
+                Crear cliente nuevo
+            </DropdownMenuItem>
+        </DropdownMenuContent>
+    )
 
-                {/* MODO COLAPSADO (resumen) */}
-                {!isExpanded && currentOrder && (
-                    <div className="flex-1 flex flex-col justify-between p-2 items-center max-h-149">
-                        <div className="space-y-3 pt-4">
-                            <div className="text-center text-[15px] font-mono">
-                                {currentOrder.id_backend ? `#${currentOrder.id_backend}` : "TEMP"}
-                            </div>
+    // --- Colapsado: una franja con lo esencial ---
+    if (!isExpanded) {
+        return (
+            <aside className="flex h-full w-[76px] shrink-0 flex-col items-center gap-3 border-l bg-card py-3">
+                <Button variant="ghost" size="icon-sm" onClick={() => setIsExpanded(true)} title="Mostrar el pedido">
+                    <PanelRightOpen />
+                </Button>
+                {currentOrder ? (
+                    <>
+                        <div className="text-center">
+                            <p className="text-[10.5px] font-semibold uppercase tracking-wide text-muted-foreground">{currentOrder.id_backend ? `#${currentOrder.id_backend}` : "Nuevo"}</p>
+                            <p className="mt-1 flex items-center justify-center gap-1 text-xs font-semibold"><ShoppingBag className="h-3.5 w-3.5" />{unidades}</p>
                         </div>
-                        <div className="text-center space-y-2 flex-shrink-0 w-full">
-                            {currentOrder.productos.length} items
-                        </div>
-                        <div className="space-y-2 flex-shrink-0 w-full mb-17">
-                            <div className="text-center text-[20px] font-bold text-primary transform -rotate-90 origin-center w-full my-6">
-                                {formatPrice(currentOrder.total)}
-                            </div>
+                        <div className="mt-auto flex flex-col items-center gap-2">
+                            <p className="cifra px-1 text-center text-[12px] font-bold leading-tight text-primary">{formatPrice(currentOrder.total)}</p>
                             <Button
                                 onClick={handleCompleteOrder}
                                 disabled={currentOrder.productos.length === 0 || isMissingRequirements}
                                 size="icon"
-                                className="w-10 h-10 p-0 btn-bg-gold"
-                                title={isMissingRequirements ? "Selecciona cliente y bodega" : "Pagar"}
+                                className="h-12 w-12 rounded-xl"
+                                title={isMissingRequirements ? "Elige cliente y bodega" : "Cobrar (F4)"}
                             >
-                                <CreditCard className="h-4 w-4" />
+                                <CreditCard className="!size-5" />
                             </Button>
                         </div>
-                    </div>
+                    </>
+                ) : (
+                    <Button
+                        variant="soft"
+                        size="icon"
+                        onClick={handleNewOrder}
+                        disabled={isMissingRequirements}
+                        title={isMissingRequirements ? "Elige cliente y bodega" : "Pedido nuevo (F8)"}
+                        className="mt-2 rounded-xl"
+                    >
+                        <Plus />
+                    </Button>
                 )}
+            </aside>
+        )
+    }
 
-                {/* CONTENIDO PRINCIPAL (EXPANDIDO CON PEDIDO) */}
-                {currentOrder && isExpanded && (
-                    <div className="flex-1 flex flex-col min-h-0">
-                        <div className="flex-1 overflow-y-auto">
-                            <div className="p-2">
-                                {currentOrder.productos.length === 0 ? (
-                                    <div className="text-center py-4">
-                                        <p className="text-xs text-muted-foreground">No hay productos en este pedido</p>
-                                    </div>
-                                ) : (
-                                    <div className="space-y-2">
-                                        {currentOrder.productos.map(item => (
-                                            <Card key={item.consecutivo} className="p-2">
-                                                <div className="flex justify-between items-start mb-1">
-                                                    <div className="flex-1">
-                                                        <h4 className="font-medium text-xs leading-tight">{item.nombre}</h4>
-                                                        <div className="text-[11px] text-muted-foreground">
-                                                            {formatPrice(item.costo)} c/u
-                                                        </div>
-                                                        {(item.descuento_porcentaje > 0 || item.descuento_valor > 0) && (
-                                                            <div className="text-[11px] text-orange-600 leading-tight">
-                                                                Desc:{" "}
-                                                                {item.descuento_porcentaje > 0 && `${item.descuento_porcentaje}%`}
-                                                                {item.descuento_porcentaje > 0 && item.descuento_valor > 0 && " + "}
-                                                                {item.descuento_valor > 0 && formatPrice(item.descuento_valor)}
-                                                            </div>
-                                                        )}
-                                                        {item.concepto && (
-                                                            <div className="text-[11px] text-muted-foreground italic leading-tight">
-                                                                {item.concepto}
-                                                            </div>
-                                                        )}
-                                                    </div>
-                                                    {canAddProducts && (
-                                                        <div className="flex gap-1">
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="h-5 w-5 p-0 text-blue-600 hover:text-blue-700"
-                                                                onClick={() => handleEditProduct(item)}
-                                                            >
-                                                                <Edit className="h-3 w-3" />
-                                                            </Button>
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="icon"
-                                                                className="h-5 w-5 p-0 text-destructive hover:text-destructive"
-                                                                onClick={() => onRemoveProduct(item.id_producto)}
-                                                            >
-                                                                <Trash2 className="h-3 w-3" />
-                                                            </Button>
-                                                        </div>
-                                                    )}
-                                                </div>
-                                                <div className="flex items-center justify-between">
-                                                    {canAddProducts && (
-                                                        <div className="flex items-center gap-1">
-                                                            <Button
-                                                                variant="outline"
-                                                                size="icon"
-                                                                className="h-5 w-5 p-0 bg-transparent hover:bg-red-50"
-                                                                onClick={() =>
-                                                                    onUpdateQuantity(item.id_producto, item.cantidad - 1)
-                                                                }
-                                                            >
-                                                                <Minus className="h-3 w-3 text-destructive" />
-                                                            </Button>
-                                                            <span className="text-xs font-medium w-6 text-center">
-                                                                {item.cantidad}
-                                                            </span>
-                                                            <Button
-                                                                variant="outline"
-                                                                size="icon"
-                                                                className="h-5 w-5 p-0 bg-transparent hover:bg-green-50"
-                                                                onClick={() =>
-                                                                    onUpdateQuantity(item.id_producto, item.cantidad + 1)
-                                                                }
-                                                            >
-                                                                <Plus className="h-3 w-3 text-success" />
-                                                            </Button>
-                                                        </div>
-                                                    )}
-                                                    <div className="text-xs font-semibold">{formatPrice(item.total)}</div>
-                                                </div>
-                                            </Card>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-
-                        {/* SUMMARY Y ACCIONES */}
-                        <div className="border-t border-border p-2 flex-shrink-0 bg-background">
-                            <div className="space-y-1 mb-2">
-                                <div className="flex justify-between text-xs">
-                                    <span>Subtotal:</span>
-                                    <span>{formatPrice(currentOrder.subtotal)}</span>
-                                </div>
-                                {currentOrder?.iva_desglose &&
-                                    Object.entries(currentOrder.iva_desglose)
-                                        .filter(([tasa]) => parseFloat(tasa) > 0)
-                                        .map(([tasa, valor]) => (
-                                            <div key={tasa} className="flex justify-between text-xs text-muted-foreground">
-                                                <span>IVA ({tasa}%):</span>
-                                                <span>{formatPrice(valor)}</span>
-                                            </div>
-                                        ))}
-                                {currentOrder.retencion > 0 && (
-                                    <div className="flex justify-between text-xs text-muted-foreground">
-                                        <span>Retención ({currentOrder.porcentaje_retencion}%) :</span>
-                                        <span>{formatPrice(currentOrder.retencion)}</span>
-                                    </div>
-                                )}
-                                <Separator />
-                                <div className="flex justify-between text-sm font-bold">
-                                    <span>Total:</span>
-                                    <span>{formatPrice(currentOrder.total)}</span>
-                                </div>
-                                {
-                                    porcentajePropina && (
-                                        <div className="flex justify-between text-sm font-bold">
-                                            <span>Total + Propina:</span>
-                                            <span>{formatPrice(currentOrder.total + (currentOrder.total * (porcentajePropina / 100)))}</span>
-                                        </div>
-                                    )
-                                }
-                            </div>
-
-                            <div className="space-y-1 mb-17">
-                                {canAddProducts && (
-                                    <>
-                                        <Button
-                                            onClick={handleCompleteOrder}
-                                            disabled={currentOrder.productos.length === 0 || isMissingRequirements}
-                                            className="w-full gap-1 btn-bg-gold h-9"
-                                            title={
-                                                isMissingRequirements
-                                                    ? "Selecciona cliente y bodega para continuar"
-                                                    : currentOrder.productos.length === 0
-                                                    ? "Agrega productos para pagar"
-                                                    : ""
-                                            }
-                                        >
-                                            <CreditCard className="h-4 w-4" />
-                                            Pagar ({formatPrice(currentOrder.total)})
-                                        </Button>
-                                        <div className="flex gap-2">
-                                            <Button
-                                                onClick={() => handlePrintOrder(currentOrder.id_backend)}
-                                                disabled={!currentOrder.id_backend}
-                                                variant="outline"
-                                                className="w-1/3 gap-1 h-8"
-                                                title="Imprimir pedido"
-                                            >
-                                                <Printer className="h-4 w-4" />
-                                            </Button>
-                                            <Button
-                                                variant="outline"
-                                                onClick={handleNewOrder}
-                                                className="w-1/2 gap-1 h-8"
-                                                disabled={isMissingRequirements}
-                                                title={isMissingRequirements ? "Selecciona cliente y bodega primero" : ""}
-                                            >
-                                                <Plus className="h-4 w-4" />
-                                                Nuevo
-                                            </Button>
-                                            <Button
-                                                variant="outline"
-                                                onClick={onCancelOrder}
-                                                className="w-1/2 gap-1 h-8 text-destructive hover:text-destructive"
-                                            >
-                                                <Trash2 className="h-4 w-4" />
-                                                Cancelar
-                                            </Button>
-                                        </div>
-                                    </>
-                                )}
-                            </div>
-                        </div>
+    return (
+        <>
+            <aside className={`flex h-full shrink-0 flex-col bg-card ${disableCollapse ? "w-full" : "w-[400px] border-l xl:w-[420px]"}`}>
+                {/* ENCABEZADO */}
+                <div className="flex items-center gap-3 px-4 pb-3 pt-4">
+                    <button
+                        onClick={onMoverUbicacion}
+                        disabled={!onMoverUbicacion || !currentOrder || !canAddProducts}
+                        title={onMoverUbicacion && currentOrder ? (currentOrder.ubicacion ? "Pasar a otra mesa o ubicación" : "Asignar a una mesa") : undefined}
+                        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary transition-colors enabled:hover:bg-primary enabled:hover:text-primary-foreground disabled:cursor-default"
+                    >
+                        {currentOrder?.ubicacion ? <MapPin className="h-5 w-5" /> : <Receipt className="h-5 w-5" />}
+                    </button>
+                    <div className="min-w-0 flex-1">
+                        <h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
+                            <span className="truncate">{currentOrder ? nombrePedido : "Sin pedido activo"}</span>
+                            {currentOrder && (currentOrder.id_backend
+                                ? <Badge variant="info" className="px-1.5 py-0 text-[11px]">#{currentOrder.id_backend}</Badge>
+                                : <Badge variant="aviso" className="px-1.5 py-0 text-[11px]">Sin enviar</Badge>)}
+                        </h2>
+                        <p className="text-xs text-muted-foreground">
+                            {currentOrder
+                                ? `${currentOrder.productos.length} ${currentOrder.productos.length === 1 ? "producto" : "productos"} · ${unidades} ${unidades === 1 ? "unidad" : "unidades"}`
+                                : "Toca un producto o pulsa F8"}
+                        </p>
                     </div>
-                )}
-
-                {/* ESTADO SIN PEDIDO ACTIVO (EXPANDIDO) */}
-                {!currentOrder && isExpanded && (
-                    <div className="flex-1 flex items-center justify-center min-h-0">
-                        <div className="text-center">
-                            <ShoppingCart className="h-16 w-16 text-muted-foreground mx-auto mb-4" />
-                            <h3 className="text-lg font-medium text-foreground mb-2">No hay pedido activo</h3>
-                            <p className="text-muted-foreground mb-6">
-                                {isMissingRequirements
-                                    ? "Selecciona un cliente y una bodega para comenzar"
-                                    : "Presiona 'Nuevo Pedido' para iniciar una venta"}
-                            </p>
-                            <Button
-                                onClick={handleNewOrder}
-                                className="gap-2 btn-bg-info"
-                                disabled={isMissingRequirements}
-                                title={isMissingRequirements ? "Primero selecciona cliente y bodega" : ""}
-                            >
-                                <Plus className="h-4 w-4" />
-                                Nuevo Pedido
-                            </Button>
-                        </div>
-                    </div>
-                )}
-
-                {/* ESTADO SIN PEDIDO Y COLAPSADO */}
-                {!isExpanded && !currentOrder && (
-                    <div className="flex-1 flex flex-col justify-center items-center p-2">
-                        <ShoppingCart className="h-8 w-8 text-muted-foreground/50 mb-8" />
-                        <Button
-                            variant="outline"
-                            onClick={handleNewOrder}
-                            className="w-1/2 gap-1 h-8"
-                            disabled={isMissingRequirements}
-                            title={isMissingRequirements ? "Selecciona cliente y bodega" : ""}
-                        >
-                            <Plus className="h-4 w-4" />
-                            Nuevo
+                    {currentOrder && canAddProducts && (
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button variant="ghost" size="icon-sm" title="Más acciones">
+                                    <MoreHorizontal />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-52">
+                                <DropdownMenuItem onClick={() => handlePrintOrder(currentOrder.id_backend)} disabled={!currentOrder.id_backend}>
+                                    <Printer />
+                                    Imprimir pedido
+                                </DropdownMenuItem>
+                                {onMoverUbicacion && (
+                                    <DropdownMenuItem onClick={onMoverUbicacion}>
+                                        <ArrowRightLeft />
+                                        {currentOrder.ubicacion ? "Pasar a otra mesa o ubicación" : "Asignar a una mesa"}
+                                    </DropdownMenuItem>
+                                )}
+                                <DropdownMenuItem onClick={handleNewOrder} disabled={isMissingRequirements}>
+                                    <Plus />
+                                    Pedido nuevo
+                                    <span className="ml-auto text-xs text-muted-foreground">F8</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem onClick={onCancelOrder} disabled={eliminando} className="text-destructive focus:bg-destructive-soft focus:text-destructive">
+                                    <Trash2 />
+                                    Eliminar pedido
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    )}
+                    {!disableCollapse && (
+                        <Button variant="ghost" size="icon-sm" onClick={() => setIsExpanded(false)} title="Ocultar el pedido">
+                            <PanelRightClose />
                         </Button>
+                    )}
+                </div>
+
+                {/* CLIENTE */}
+                <div className="px-4 pb-3">
+                    {selectedCliente ? (
+                        <div className="flex items-stretch gap-1 rounded-xl border bg-surface-2 p-1">
+                            <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                    <button className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-card" title="Cambiar de cliente">
+                                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#7ea6ff] to-[#1d4ed8] text-[11px] font-bold text-white">
+                                            {inicialesCliente}
+                                        </span>
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block truncate text-[13px] font-semibold leading-tight">{selectedCliente.nombre_completo}</span>
+                                            <span className="block truncate text-[11.5px] text-muted-foreground">
+                                                {[selectedCliente.numero_documento && `Doc. ${selectedCliente.numero_documento}`, selectedCliente.telefono, selectedCliente.email].filter(Boolean).join(" · ") || "Cliente"}
+                                            </span>
+                                        </span>
+                                        <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
+                                    </button>
+                                </DropdownMenuTrigger>
+                                {buscadorClientes}
+                            </DropdownMenu>
+                            <button
+                                onClick={handleRemoveCliente}
+                                className="flex w-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-destructive-soft hover:text-destructive"
+                                title="Quitar cliente"
+                            >
+                                <X className="h-4 w-4" />
+                            </button>
+                        </div>
+                    ) : (
+                        <div className="flex gap-2">
+                            <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                    <button
+                                        id="cliente-selector"
+                                        className="flex h-11 min-w-0 flex-1 items-center gap-2.5 rounded-xl border border-dashed border-warning-line bg-warning-soft px-3 text-left text-[13px] font-semibold text-warning transition-colors hover:border-warning"
+                                    >
+                                        <User className="h-4 w-4 shrink-0" />
+                                        <span className="flex-1 truncate">Elegir cliente</span>
+                                        <ChevronDown className="h-4 w-4 shrink-0" />
+                                    </button>
+                                </DropdownMenuTrigger>
+                                {buscadorClientes}
+                            </DropdownMenu>
+                            <Button variant="outline" onClick={() => setShowCreateClienteModal(true)} className="h-11 rounded-xl" title="Crear cliente nuevo">
+                                <UserPlus />
+                                <span className="hidden sm:inline">Nuevo</span>
+                            </Button>
+                        </div>
+                    )}
+                </div>
+
+                <div className="h-px bg-border" />
+
+                {/* LÍNEAS DEL PEDIDO */}
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                    {!currentOrder ? (
+                        <div className="flex h-full flex-col items-center justify-center px-8 py-10 text-center">
+                            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-muted">
+                                <ShoppingCart className="h-8 w-8 text-muted-foreground" />
+                            </div>
+                            <h3 className="text-base font-semibold">No hay pedido activo</h3>
+                            <p className="mt-1 text-sm text-muted-foreground">
+                                {isMissingRequirements
+                                    ? "Elige un cliente y una bodega para empezar."
+                                    : "Escanea o toca un producto, o abre un pedido nuevo."}
+                            </p>
+                            <Button onClick={handleNewOrder} disabled={isMissingRequirements} className="mt-5">
+                                <Plus />
+                                Pedido nuevo
+                                <kbd className="tecla border-white/40 text-white">F8</kbd>
+                            </Button>
+                        </div>
+                    ) : currentOrder.productos.length === 0 ? (
+                        <div className="flex h-full flex-col items-center justify-center px-8 py-10 text-center">
+                            <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-primary-soft">
+                                <ScanBarcode className="h-8 w-8 text-primary" />
+                            </div>
+                            <h3 className="text-base font-semibold">Pedido vacío</h3>
+                            <p className="mt-1 text-sm text-muted-foreground">Escanea un código o toca un producto del catálogo para agregarlo.</p>
+                        </div>
+                    ) : (
+                        <ul className="divide-y">
+                            {currentOrder.productos.map(item => {
+                                const conDescuento = item.descuento_porcentaje > 0 || item.descuento_valor > 0
+                                return (
+                                    <li key={item.consecutivo} className="group px-4 py-3 transition-colors hover:bg-surface-2">
+                                        <div className="flex items-start gap-3">
+                                            <div className="min-w-0 flex-1">
+                                                <p className="text-[13px] font-semibold leading-snug">
+                                                    {item.nombre}
+                                                    {comanda?.enviado && (comanda.enviado[claveDeLinea(item.id_producto, item.concepto)] ?? 0) >= item.cantidad && (
+                                                        <span className="ml-1.5 inline-flex translate-y-[-1px] items-center gap-0.5 rounded bg-success-soft px-1 align-middle text-[10.5px] font-semibold text-success" title="Ya está en la comanda">
+                                                            <ChefHat className="h-3 w-3" /> En cocina
+                                                        </span>
+                                                    )}
+                                                </p>
+                                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11.5px] text-muted-foreground">
+                                                    <span className="cifra">{formatPrice(item.costo)} c/u</span>
+                                                    {item.iva_porcentaje > 0 && <span>IVA {item.iva_porcentaje}%</span>}
+                                                    {conDescuento && (
+                                                        <span className="rounded bg-warning-soft px-1.5 font-semibold text-warning">
+                                                            −{item.descuento_porcentaje > 0 && `${item.descuento_porcentaje}%`}
+                                                            {item.descuento_porcentaje > 0 && item.descuento_valor > 0 && " + "}
+                                                            {item.descuento_valor > 0 && formatPrice(item.descuento_valor)}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {item.concepto && (
+                                                    <p className="mt-1 line-clamp-2 text-[11.5px] italic text-muted-foreground">“{item.concepto}”</p>
+                                                )}
+                                            </div>
+                                            <p className="cifra shrink-0 text-[14px] font-bold">{formatPrice(item.total)}</p>
+                                        </div>
+
+                                        {canAddProducts && (
+                                            <div className="mt-2 flex items-center justify-between">
+                                                <div className="flex items-center rounded-lg border bg-card shadow-xs">
+                                                    <button
+                                                        onClick={() => onUpdateQuantity(item.id_producto, item.cantidad - 1)}
+                                                        className="flex h-8 w-8 items-center justify-center rounded-l-lg text-muted-foreground transition-colors hover:bg-destructive-soft hover:text-destructive"
+                                                        title={item.cantidad <= 1 ? "Quitar" : "Uno menos (−)"}
+                                                    >
+                                                        {item.cantidad <= 1 ? <Trash2 className="h-3.5 w-3.5" /> : <Minus className="h-3.5 w-3.5" />}
+                                                    </button>
+                                                    <span className="cifra min-w-9 border-x px-1 text-center text-[13px] font-bold leading-8">
+                                                        {item.cantidad}
+                                                    </span>
+                                                    <button
+                                                        onClick={() => onUpdateQuantity(item.id_producto, item.cantidad + 1)}
+                                                        className="flex h-8 w-8 items-center justify-center rounded-r-lg text-muted-foreground transition-colors hover:bg-success-soft hover:text-success"
+                                                        title="Uno más (+)"
+                                                    >
+                                                        <Plus className="h-3.5 w-3.5" />
+                                                    </button>
+                                                </div>
+                                                <div className="flex items-center gap-1 opacity-100 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100">
+                                                    <Button variant="ghost" size="sm" onClick={() => handleEditProduct(item)} className="h-8 text-xs">
+                                                        <Pencil className="!size-3.5" />
+                                                        Editar
+                                                    </Button>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon-sm"
+                                                        onClick={() => onRemoveProduct(item.id_producto)}
+                                                        className="hover:bg-destructive-soft hover:text-destructive"
+                                                        title="Quitar del pedido"
+                                                    >
+                                                        <Trash2 className="!size-3.5" />
+                                                    </Button>
+                                                </div>
+                                            </div>
+                                        )}
+                                    </li>
+                                )
+                            })}
+                        </ul>
+                    )}
+                </div>
+
+                {/* TOTALES Y COBRO */}
+                {currentOrder && (
+                    <div className="shrink-0 border-t bg-surface-2 px-4 pb-4 pt-3">
+                        {isMissingRequirements && (
+                            <div className="mb-3 flex items-center gap-2 rounded-lg border border-warning-line bg-warning-soft px-3 py-2 text-xs font-semibold text-warning">
+                                <AlertTriangle className="h-4 w-4 shrink-0" />
+                                {!selectedBodega ? "Elige la bodega en la barra de arriba para cobrar." : "Elige el cliente para cobrar."}
+                            </div>
+                        )}
+
+                        <dl className="cifra space-y-1 text-[13px]">
+                            <div className="flex justify-between text-muted-foreground">
+                                <dt>Subtotal</dt>
+                                <dd className="font-medium text-foreground">{formatPrice(currentOrder.subtotal)}</dd>
+                            </div>
+                            {currentOrder?.iva_desglose &&
+                                Object.entries(currentOrder.iva_desglose)
+                                    .filter(([tasa]) => parseFloat(tasa) > 0)
+                                    .map(([tasa, valor]) => (
+                                        <div key={tasa} className="flex justify-between text-muted-foreground">
+                                            <dt>IVA {tasa}%</dt>
+                                            <dd>{formatPrice(valor)}</dd>
+                                        </div>
+                                    ))}
+                            {currentOrder.retencion > 0 && (
+                                <div className="flex justify-between text-muted-foreground">
+                                    <dt>Retención {currentOrder.porcentaje_retencion}%</dt>
+                                    <dd>−{formatPrice(currentOrder.retencion)}</dd>
+                                </div>
+                            )}
+                            {totalConPropina !== null && (
+                                <div className="flex justify-between text-muted-foreground">
+                                    <dt>Con propina {porcentajePropina}%</dt>
+                                    <dd>{formatPrice(totalConPropina)}</dd>
+                                </div>
+                            )}
+                        </dl>
+
+                        <div className="mt-2.5 flex items-end justify-between border-t border-dashed pt-2.5">
+                            <span className="text-[13px] font-semibold text-muted-foreground">Total</span>
+                            <span className="cifra text-[28px] font-bold leading-none tracking-[-0.02em]">{formatPrice(currentOrder.total)}</span>
+                        </div>
+
+                        {canAddProducts && (
+                            <>
+                                {comanda && currentOrder.productos.length > 0 && (() => {
+                                    const faltan = comanda.enviado ? lineasPorEnviar(currentOrder.productos, comanda.enviado) : null
+                                    const todo = faltan === 0
+                                    return (
+                                        <Button
+                                            variant={todo ? "outline" : "soft"}
+                                            size="lg"
+                                            onClick={comanda.onEnviar}
+                                            disabled={todo || comanda.enviando}
+                                            className="mt-3 w-full justify-between"
+                                            title={todo ? "Todo lo del pedido ya está en la comanda" : "Enviar a preparar lo nuevo (F7)"}
+                                        >
+                                            <span className="flex items-center gap-2">
+                                                {comanda.enviando
+                                                    ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                                                    : todo ? <Check /> : <ChefHat />}
+                                                {comanda.enviando ? "Enviando…" : todo ? "Todo en cocina" : "Enviar a cocina"}
+                                            </span>
+                                            <span className="flex items-center gap-2">
+                                                {!!faltan && <span className="cifra rounded-full bg-primary px-2 text-[11.5px] font-bold leading-5 text-primary-foreground">{faltan} {faltan === 1 ? "cambio" : "cambios"}</span>}
+                                                {!todo && <kbd className="tecla">F7</kbd>}
+                                            </span>
+                                        </Button>
+                                    )
+                                })()}
+                                <Button
+                                    size="xl"
+                                    onClick={handleCompleteOrder}
+                                    disabled={currentOrder.productos.length === 0 || isMissingRequirements}
+                                    className={`${comanda && currentOrder.productos.length > 0 ? "mt-2" : "mt-3"} w-full justify-between shadow-md`}
+                                    title={
+                                        isMissingRequirements
+                                            ? "Elige cliente y bodega para continuar"
+                                            : currentOrder.productos.length === 0
+                                                ? "Agrega productos para cobrar"
+                                                : "Cobrar (F4)"
+                                    }
+                                >
+                                    <span className="flex items-center gap-2.5">
+                                        <CreditCard className="!size-5" />
+                                        Cobrar
+                                    </span>
+                                    <span className="flex items-center gap-3">
+                                        <span className="cifra">{formatPrice(currentOrder.total)}</span>
+                                        <kbd className="tecla border-white/40 text-white">F4</kbd>
+                                    </span>
+                                </Button>
+                                <div className="mt-2 grid grid-cols-[auto_1fr_1fr] gap-2">
+                                    <Button
+                                        variant="outline"
+                                        size="icon"
+                                        onClick={() => handlePrintOrder(currentOrder.id_backend)}
+                                        disabled={!currentOrder.id_backend}
+                                        title="Imprimir pedido"
+                                    >
+                                        <Printer />
+                                    </Button>
+                                    <Button
+                                        variant="outline"
+                                        onClick={handleNewOrder}
+                                        disabled={isMissingRequirements}
+                                        title={isMissingRequirements ? "Elige cliente y bodega primero" : "Pedido nuevo (F8)"}
+                                    >
+                                        <Plus />
+                                        Nuevo
+                                    </Button>
+                                    <Button variant="peligro" onClick={onCancelOrder} disabled={eliminando}>
+                                        {eliminando
+                                            ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                                            : <Trash2 />}
+                                        {eliminando ? "Eliminando…" : "Eliminar"}
+                                    </Button>
+                                </div>
+                            </>
+                        )}
                     </div>
                 )}
-            </div>
+            </aside>
 
-            {/* MODAL PARA CREAR CLIENTE */}
+            {/* CREAR CLIENTE */}
             <Dialog open={showCreateClienteModal} onOpenChange={setShowCreateClienteModal}>
-                <DialogContent className="sm:max-w-md md:max-w-xl lg:max-w-2xl p-0 overflow-hidden rounded-xl bg-background border-border/50 shadow-2xl">
-                    {/* Header con gradiente */}
-                    <DialogHeader className="bg-gradient-to-r from-primary/10 via-primary/5 to-transparent border-b border-border/50 p-5">
-                    <DialogTitle className="flex items-center gap-3 text-xl">
-                        <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary/20 text-primary">
-                        <UserPlus className="h-5 w-5" />
+                <DialogContent className="gap-0 overflow-hidden p-0 sm:max-w-xl">
+                    <DialogHeader className="flex-row items-center gap-3 space-y-0 border-b px-6 py-4 text-left">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-soft text-primary">
+                            <UserPlus className="h-5 w-5" />
                         </div>
-                        <span className="bg-gradient-to-r from-primary to-primary/70 bg-clip-text text-transparent">
-                        Nuevo Cliente
-                        </span>
-                    </DialogTitle>
+                        <div>
+                            <DialogTitle>Cliente nuevo</DialogTitle>
+                            <DialogDescription className="mt-0.5 text-[13px]">Queda guardado en los terceros del ERP.</DialogDescription>
+                        </div>
                     </DialogHeader>
 
-                    {/* Formulario con scroll */}
-                    <div className="max-h-[calc(80vh-120px)] overflow-y-auto p-5 space-y-4">
-                    {/* Fila 1: Tipo documento + Número documento */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-1.5">
-                        <Label className="text-sm font-medium flex items-center gap-1">
-                            Tipo documento <span className="text-destructive">*</span>
-                        </Label>
-                        <Select
-                            value={clienteForm.id_tipo_documento}
-                            onValueChange={(val) => handleInputChange("id_tipo_documento", val)}
-                            disabled={loadingTipos}
-                        >
-                            <SelectTrigger className="h-10 text-sm border-muted-foreground/20 bg-background">
-                            <SelectValue placeholder="Seleccionar" />
-                            </SelectTrigger>
-                            <SelectContent>
-                            {tiposDocumento.map((tipo) => (
-                                <SelectItem key={tipo.id} value={tipo.id.toString()}>
-                                {tipo.nombre}
-                                </SelectItem>
-                            ))}
-                            </SelectContent>
-                        </Select>
-                        {formErrors.id_tipo_documento && (
-                            <p className="text-xs text-destructive flex items-center gap-1">
-                            <span className="inline-block h-1 w-1 rounded-full bg-destructive" />
-                            {formErrors.id_tipo_documento}
-                            </p>
-                        )}
+                    <div className="max-h-[calc(85vh-150px)] space-y-4 overflow-y-auto px-6 py-5">
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <Campo etiqueta="Tipo de documento" requerido error={formErrors.id_tipo_documento}>
+                                <Select
+                                    value={clienteForm.id_tipo_documento}
+                                    onValueChange={(val) => handleInputChange("id_tipo_documento", val)}
+                                    disabled={loadingTipos}
+                                >
+                                    <SelectTrigger className="h-10">
+                                        <SelectValue placeholder={loadingTipos ? "Cargando…" : "Elegir"} />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {tiposDocumento.map((tipo) => (
+                                            <SelectItem key={tipo.id} value={tipo.id.toString()}>
+                                                {tipo.nombre}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </Campo>
+                            <Campo etiqueta="Número de documento" requerido error={formErrors.numero_documento}>
+                                <Input
+                                    value={clienteForm.numero_documento}
+                                    onChange={(e) => handleInputChange("numero_documento", e.target.value)}
+                                    className="h-10"
+                                    placeholder="NIT, cédula…"
+                                    autoFocus
+                                />
+                            </Campo>
                         </div>
-                        <div className="space-y-1.5">
-                        <Label className="text-sm font-medium flex items-center gap-1">
-                            Número documento <span className="text-destructive">*</span>
-                        </Label>
-                        <Input
-                            value={clienteForm.numero_documento}
-                            onChange={(e) => handleInputChange("numero_documento", e.target.value)}
-                            className="h-10 text-sm border-muted-foreground/20 bg-background"
-                            placeholder="NIT / CC / CE"
-                        />
-                        {formErrors.numero_documento && (
-                            <p className="text-xs text-destructive flex items-center gap-1">
-                            <span className="inline-block h-1 w-1 rounded-full bg-destructive" />
-                            {formErrors.numero_documento}
-                            </p>
-                        )}
+
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <Campo etiqueta="Primer nombre">
+                                <Input value={clienteForm.primer_nombre} onChange={(e) => handleInputChange("primer_nombre", e.target.value)} className="h-10" />
+                            </Campo>
+                            <Campo etiqueta="Otros nombres">
+                                <Input value={clienteForm.otros_nombres} onChange={(e) => handleInputChange("otros_nombres", e.target.value)} className="h-10" />
+                            </Campo>
+                            <Campo etiqueta="Primer apellido">
+                                <Input value={clienteForm.primer_apellido} onChange={(e) => handleInputChange("primer_apellido", e.target.value)} className="h-10" />
+                            </Campo>
+                            <Campo etiqueta="Segundo apellido">
+                                <Input value={clienteForm.segundo_apellido} onChange={(e) => handleInputChange("segundo_apellido", e.target.value)} className="h-10" />
+                            </Campo>
+                        </div>
+
+                        <Campo etiqueta="Razón social" ayuda="Solo para empresas.">
+                            <Input value={clienteForm.razon_social} onChange={(e) => handleInputChange("razon_social", e.target.value)} className="h-10" />
+                        </Campo>
+
+                        <Campo etiqueta="Dirección">
+                            <Input value={clienteForm.direccion} onChange={(e) => handleInputChange("direccion", e.target.value)} className="h-10" />
+                        </Campo>
+
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <Campo etiqueta="Correo" ayuda="Aquí llega la factura electrónica.">
+                                <Input
+                                    type="email"
+                                    value={clienteForm.email}
+                                    onChange={(e) => handleInputChange("email", e.target.value)}
+                                    className="h-10"
+                                    placeholder="cliente@correo.com"
+                                />
+                            </Campo>
+                            <Campo etiqueta="Teléfono">
+                                <Input value={clienteForm.telefono_1} onChange={(e) => handleInputChange("telefono_1", e.target.value)} className="h-10" inputMode="tel" />
+                            </Campo>
                         </div>
                     </div>
 
-                    {/* Fila 2: Nombres */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-1.5">
-                        <Label className="text-sm font-medium">Primer nombre</Label>
-                        <Input
-                            value={clienteForm.primer_nombre}
-                            onChange={(e) => handleInputChange("primer_nombre", e.target.value)}
-                            className="h-10 text-sm border-muted-foreground/20 bg-background"
-                            placeholder="Ingrese primer nombre"
-                        />
-                        </div>
-                        <div className="space-y-1.5">
-                        <Label className="text-sm font-medium">Segundo nombre</Label>
-                        <Input
-                            value={clienteForm.otros_nombres}
-                            onChange={(e) => handleInputChange("otros_nombres", e.target.value)}
-                            className="h-10 text-sm border-muted-foreground/20 bg-background"
-                            placeholder="Ingrese segundo nombre"
-                        />
-                        </div>
-                    </div>
-
-                    {/* Fila 3: Apellidos */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-1.5">
-                        <Label className="text-sm font-medium">Primer apellido</Label>
-                        <Input
-                            value={clienteForm.primer_apellido}
-                            onChange={(e) => handleInputChange("primer_apellido", e.target.value)}
-                            className="h-10 text-sm border-muted-foreground/20 bg-background"
-                            placeholder="Ingrese primer apellido"
-                        />
-                        </div>
-                        <div className="space-y-1.5">
-                        <Label className="text-sm font-medium">Segundo apellido</Label>
-                        <Input
-                            value={clienteForm.segundo_apellido}
-                            onChange={(e) => handleInputChange("segundo_apellido", e.target.value)}
-                            className="h-10 text-sm border-muted-foreground/20 bg-background"
-                            placeholder="Ingrese segundo apellido"
-                        />
-                        </div>
-                    </div>
-
-                    {/* Razón social */}
-                    <div className="space-y-1.5">
-                        <Label className="text-sm font-medium">Razón social</Label>
-                        <Input
-                        value={clienteForm.razon_social}
-                        onChange={(e) => handleInputChange("razon_social", e.target.value)}
-                        className="h-10 text-sm border-muted-foreground/20 bg-background"
-                        placeholder="Ingrese razón social (si aplica)"
-                        />
-                    </div>
-
-                    {/* Dirección */}
-                    <div className="space-y-1.5">
-                        <Label className="text-sm font-medium">Dirección</Label>
-                        <Input
-                        value={clienteForm.direccion}
-                        onChange={(e) => handleInputChange("direccion", e.target.value)}
-                        className="h-10 text-sm border-muted-foreground/20 bg-background"
-                        placeholder="Calle, número, colonia"
-                        />
-                    </div>
-
-                    {/* Email y Teléfono */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <div className="space-y-1.5">
-                        <Label className="text-sm font-medium">Correo electrónico</Label>
-                        <Input
-                            type="email"
-                            value={clienteForm.email}
-                            onChange={(e) => handleInputChange("email", e.target.value)}
-                            className="h-10 text-sm border-muted-foreground/20 bg-background"
-                            placeholder="cliente@ejemplo.com"
-                        />
-                        </div>
-                        <div className="space-y-1.5">
-                        <Label className="text-sm font-medium">Teléfono</Label>
-                        <Input
-                            value={clienteForm.telefono_1}
-                            onChange={(e) => handleInputChange("telefono_1", e.target.value)}
-                            className="h-10 text-sm border-muted-foreground/20 bg-background"
-                            placeholder="(123) 456-7890"
-                        />
-                        </div>
-                    </div>
-                    </div>
-
-                    {/* Footer con botones */}
-                    <DialogFooter className="flex flex-col sm:flex-row gap-3 p-5 border-t border-border/50 bg-muted/10">
-                    <Button
-                        variant="outline"
-                        onClick={() => setShowCreateClienteModal(false)}
-                        disabled={creatingCliente}
-                        className="sm:flex-1 h-10 gap-2 border-muted-foreground/20 hover:bg-destructive/10 hover:text-destructive hover:border-destructive/50 transition-all"
-                    >
-                        Cancelar
-                    </Button>
-                    <Button
-                        onClick={handleCreateCliente}
-                        disabled={creatingCliente}
-                        className="sm:flex-1 h-10 gap-2 bg-gradient-to-r from-primary to-primary/80 hover:from-primary/90 hover:to-primary shadow-md hover:shadow-lg transition-all"
-                    >
-                        {creatingCliente ? (
-                        <>
-                            <div className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                            Creando cliente...
-                        </>
-                        ) : (
-                        <>
-                            <UserPlus className="h-4 w-4" />
-                            Crear Cliente
-                        </>
-                        )}
-                    </Button>
+                    <DialogFooter className="gap-2 border-t bg-surface-2 px-6 py-4 sm:space-x-0">
+                        <Button variant="outline" onClick={() => setShowCreateClienteModal(false)} disabled={creatingCliente}>
+                            Cancelar
+                        </Button>
+                        <Button onClick={handleCreateCliente} disabled={creatingCliente}>
+                            {creatingCliente ? (
+                                <>
+                                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                                    Creando…
+                                </>
+                            ) : (
+                                <>
+                                    <UserPlus />
+                                    Crear cliente
+                                </>
+                            )}
+                        </Button>
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
 
-            {/* Product Edit Modal */}
             {editingProduct && (
                 <ProductEditModal
                     product={editingProduct}
@@ -982,3 +956,28 @@ export function OrderPanel({
         </>
     )
 }
+
+function Campo({ etiqueta, requerido, error, ayuda, children }: {
+    etiqueta: string
+    requerido?: boolean
+    error?: string
+    ayuda?: string
+    children: React.ReactNode
+}) {
+    return (
+        <div className="space-y-1.5">
+            <Label className="text-[13px] font-medium text-secondary-foreground">
+                {etiqueta} {requerido && <span className="text-destructive">*</span>}
+            </Label>
+            {children}
+            {error ? (
+                <p className="text-xs font-medium text-destructive">{error}</p>
+            ) : ayuda ? (
+                <p className="text-xs text-muted-foreground">{ayuda}</p>
+            ) : null}
+        </div>
+    )
+}
+
+/** Solo se vuelve a dibujar cuando cambian sus datos, no con cada cambio de la pantalla. */
+export const OrderPanel = memo(PanelDelPedido)

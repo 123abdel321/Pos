@@ -1,18 +1,17 @@
 "use client"
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { useConfirmation } from "@/components/ConfirmationContext";
-import { LocationSelector } from "@/components/location-selector"
 import { Ubicacion } from '@/types/ubicacion';
 import { ProductGrid } from "@/components/product-grid"
 import { OrderPanel } from "@/components/order-panel"
 import { PaymentModal } from "@/components/payment-modal"
 import { OrdersTableView } from "@/components/orders-table-view"
-import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { useTheme } from "@/components/theme-provider"
 import { useAuthStorage } from '@/hooks/useAuthStorage'
-import { useRealtimeOrders } from '@/hooks/useRealtimeOrders'
+import { useRealtimeOrders, type AvisoPedido } from '@/hooks/useRealtimeOrders'
+import { avisarCambioDeCatalogo } from '@/hooks/useCatalogo'
+import { useEvento } from '@/hooks/useEvento'
 import { useColaPedidos } from '@/hooks/useColaPedidos'
 import { useCaja } from '@/hooks/useCaja'
 import { ID_BUSCADOR, useAtajos } from '@/hooks/useAtajos'
@@ -25,10 +24,9 @@ import { aPedido, calcularLinea, calcularTotales, totalesDelErp } from '@/lib/pe
 import {
 	Sun,
 	Moon,
-	Table,
+	ChefHat,
+	Printer,
 	LogOut,
-	Menu,
-	User,
 	Warehouse,
 	ChevronDown,
 	Search,
@@ -36,7 +34,11 @@ import {
 	ClipboardList,
 	Package,
 	Vault,
-} from "lucide-react" // Añadidos iconos para la barra móvil
+	Plus,
+	Undo2,
+	Keyboard,
+	Check,
+} from "lucide-react"
 import { useAuth } from "@/contexts/AuthContext"
 import ProtectedRoute from "@/components/sistem/ProtectedRoute"
 import LoginPage from "@/app/login/page"
@@ -50,6 +52,10 @@ import {
 	DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { OrdersManagerPanel } from "@/components/OrdersManagerPanel"
+import { PestanasPedidos, type VistaPrincipal } from "@/components/pestanas-pedidos"
+import { MapaUbicaciones } from "@/components/mapa-ubicaciones"
+import { useUbicaciones } from "@/hooks/useUbicaciones"
+import { enviarComanda, enviadoDelPedido, guardarComandaEnCaja, imprimirComanda, leerComandaEnCaja, type ComandaEnCaja } from "@/lib/comanda"
 import { Input } from "@/components/ui/input";
 
 // --- INTERFACES ---
@@ -268,6 +274,23 @@ function POSContent() {
 	const [activeTab, setActiveTab] = useState<'products' | 'order' | 'orders'>('products');
 	// NUEVO: Detectar si es pantalla pequeña (< 1024px)
 	const [isMobile, setIsMobile] = useState(false);
+	// Productos o mapa de mesas; «moviendo» = el mapa está para pasar el pedido actual a otra ubicación
+	const [vista, setVista] = useState<VistaPrincipal>("productos");
+	const [moviendo, setMoviendo] = useState(false);
+	const { ubicaciones: listaUbicaciones, cargando: cargandoUbicaciones } = useUbicaciones(isAuthenticated);
+
+	// Comanda: lo que ya se envió de cada pedido (por id del POS), y si esta caja la usa e imprime
+	const [enviados, setEnviados] = useState<Record<string, Record<string, number>>>({});
+	const [enviandoComanda, setEnviandoComanda] = useState(false);
+	const [comandaCaja, setComandaCaja] = useState<ComandaEnCaja>({ usar: null, imprimir: false });
+	useEffect(() => { setComandaCaja(leerComandaEnCaja()); }, []);
+	// Si nadie lo eligió en este equipo, la usan los negocios con mesas o barra
+	const usaComanda = comandaCaja.usar ?? listaUbicaciones.length > 0;
+	const cambiarComandaCaja = (cambio: Partial<ComandaEnCaja>) => {
+		const nuevo = { ...comandaCaja, usar: usaComanda, ...cambio };
+		setComandaCaja(nuevo);
+		guardarComandaEnCaja(nuevo);
+	};
 
 	useEffect(() => {
 		const checkScreen = () => setIsMobile(!window.matchMedia('(min-width: 1024px)').matches);
@@ -277,12 +300,6 @@ function POSContent() {
 	}, []);
 
 	// MOSTRAR UBICACIONES ACTIVAS
-	const occupiedLocationIds = useMemo(() => {
-		return orders
-			.filter(o => o.id_ubicacion !== null && o.estado !== 'completado')
-			.map(o => o.id_ubicacion!)
-			.filter((value, index, self) => self.indexOf(value) === index); // Obtener únicos
-	}, [orders]);
 
 	//CARGAR TODAS LAS BODEGAS AL INICIAR COMPONENTE
 	useEffect(() => {
@@ -344,30 +361,6 @@ function POSContent() {
 
 		loadValidationConfig()
 	}, [])
-
-	// Efecto para buscar bodegas en el header
-	useEffect(() => {
-		if (searchBodega.trim() === "") {
-			setBodegasResultado([])
-			return
-		}
-		const delayDebounceFn = setTimeout(async () => {
-			try {
-				setLoadingBodegas(true)
-				const response = await apiClient.get('/bodega/combo-bodega', {
-					params: { search: searchBodega }
-				})
-				const data = response.data.data || response.data
-				setBodegasResultado(Array.isArray(data) ? data : [])
-			} catch (error) {
-				console.error('Error searching bodegas:', error)
-				setBodegasResultado([])
-			} finally {
-				setLoadingBodegas(false)
-			}
-		}, 500)
-		return () => clearTimeout(delayDebounceFn)
-	}, [searchBodega])
 
 	const permisos = validationConfig?.permisos ?? TODOS_LOS_PERMISOS;
 
@@ -482,23 +475,95 @@ function POSContent() {
 
 	useEffect(() => { refreshOrders(); }, [refreshOrders]);
 
-	const handleRealtimeEvent = useCallback((data: any) => {
-		if (data.usuario_id === getUser()?.id) return;
+	// La última versión vista de cada pedido: un aviso que llega tarde no pisa uno más nuevo
+	const versiones = useRef(new Map<number, string>());
 
-		if (data.tipo === 'pedido_eliminado') {
-			const order = ordersRef.current.find(o => o.id_backend === data.id_pedido);
-			if (!order) return;
-			quitar(order.id);
-			quitarPedido(order.id);
-		} else if (['pedido_creado', 'pedido_actualizado', 'pedido_completado'].includes(data.tipo)) {
-			refreshOrders();
+	/** Otra caja cobró o anuló el pedido: sale de esta. */
+	const cerradoEnOtraCaja = useCallback((idErp: number, cobrado: boolean) => {
+		const order = ordersRef.current.find(o => o.id_backend === idErp);
+		if (!order) return;
+		const eraElActivo = currentOrderRef.current?.id === order.id;
+		quitar(order.id);
+		quitarPedido(order.id);
+		if (eraElActivo) {
+			avisar(`${order.ubicacion?.nombre || order.ubicacion_nombre} #${idErp} ${cobrado ? 'lo cobró' : 'lo anuló'} otra caja.`, 'warning', 8000);
 		}
-	}, [getUser, quitar, quitarPedido, refreshOrders]);
+	}, [quitar, quitarPedido]);
 
-	useRealtimeOrders({
+	/** Lo que avisa el ERP cuando otra caja cambia un pedido. Con el canal privado el pedido viene en el aviso. */
+	const handleRealtimeEvent = useCallback(async (data: AvisoPedido, canal: 'privado' | 'publico') => {
+		// En el canal de antes llegan también los avisos propios. En el privado el ERP ya no los manda (X-Socket-ID)
+		if (canal === 'publico' && data.usuario_id === getUser()?.id) return;
+
+		if (data.actualizado) {
+			const vista = versiones.current.get(data.id_pedido);
+			if (vista && data.actualizado < vista) return;
+			versiones.current.set(data.id_pedido, data.actualizado);
+		}
+
+		if (data.tipo === 'pedido_eliminado' || data.tipo === 'pedido_completado') {
+			cerradoEnOtraCaja(data.id_pedido, data.tipo === 'pedido_completado');
+			// Se vendió: cambiaron las existencias
+			if (data.tipo === 'pedido_completado') avisarCambioDeCatalogo();
+			return;
+		}
+
+		let pedido: BackendPedido | undefined = data.pedido;
+		if (!pedido) {
+			try {
+				const { data: respuesta } = await apiClient.get(`/pos/pedidos/${data.id_pedido}`, { sinAviso: true, sinAvisoDeConexion: true } as object);
+				pedido = respuesta.data;
+			} catch {
+				// Se pone al día al volver la conexión
+				return;
+			}
+		}
+		if (!pedido) return;
+
+		const fresco = aPedido(pedido);
+		if (fresco.estado !== 'pendiente') {
+			cerradoEnOtraCaja(fresco.id_backend!, !!fresco.id_venta);
+			return;
+		}
+
+		// Lo que este equipo todavía no ha enviado es lo más nuevo
+		const local = ordersRef.current.find(o => o.id === fresco.id);
+		if (local && pendiente(local.id)) {
+			if (!local.id_backend) ponerPedido({ ...local, id_backend: fresco.id_backend });
+			return;
+		}
+
+		ponerPedido(fresco);
+		// El activo también trae su cliente, bodega y mesa, por si los cambió la otra caja
+		if (currentOrderRef.current?.id === fresco.id) activarPedido(fresco);
+	}, [activarPedido, cerradoEnOtraCaja, getUser, pendiente, ponerPedido]);
+
+	const canalPedidos = useRealtimeOrders({
+		idEmpresa: empresa?.id ?? null,
 		empresaToken,
 		onEvent: handleRealtimeEvent,
+		onReconectado: refreshOrders,
+		// Otra caja envió a cocina un pedido que esta tiene: se pone al día lo enviado
+		onComanda: data => {
+			const idPedido = data.comanda?.id_pedido;
+			const order = idPedido && ordersRef.current.find(o => o.id_backend === idPedido);
+			if (!order || data.tipo !== "comanda_creada") return;
+			enviadoDelPedido(idPedido).then(enviado => {
+				if (enviado) setEnviados(actuales => ({ ...actuales, [order.id]: enviado }));
+			});
+		},
 	});
+
+	// Al volver a la pestaña tras un buen rato, por si se perdió algún aviso
+	useEffect(() => {
+		let oculta = 0;
+		const alCambiar = () => {
+			if (document.visibilityState === 'hidden') oculta = Date.now();
+			else if (oculta && Date.now() - oculta > 60000) refreshOrders();
+		};
+		document.addEventListener('visibilitychange', alCambiar);
+		return () => document.removeEventListener('visibilitychange', alCambiar);
+	}, [refreshOrders]);
 
 	/** Muestra el cambio de una vez y lo manda a guardar. */
 	const guardarPedido = (order: Order) => {
@@ -521,25 +586,38 @@ function POSContent() {
 
 	// --- FUNCIONES DE MANEJO DE ORDENES ---
 
+	// El último pedido que se pidió abrir: si tocan otra pestaña mientras carga, gana la última
+	const abriendo = useRef<string | null>(null);
+
 	const selectOrder = async (order: Order) => {
-		// Con cambios sin enviar, lo de este equipo es lo más nuevo
-		if (!order.id_backend || cola.pendiente(order.id)) {
+		// Un segundo toque a la misma pestaña mientras carga no hace nada
+		if (abriendo.current === order.id) return;
+
+		// Con cambios sin enviar, lo de este equipo es lo más nuevo. Con el canal privado también:
+		// cada cambio de otra caja ya llegó completo, así que se abre de una vez sin consultar
+		if (!order.id_backend || cola.pendiente(order.id) || canalPedidos === 'privado') {
+			abriendo.current = null;
+			setLoadingOrderId(null);
 			activarPedido(order);
 			return;
 		}
 
+		abriendo.current = order.id;
 		setLoadingOrderId(order.id);
 
 		try {
 			const response = await apiClient.get(`/pos/pedidos/${order.id_backend}`);
 			const fresco = aPedido(response.data.data);
 			if (fresco.estado === 'pendiente') ponerPedido(fresco);
-			activarPedido(fresco);
+			if (abriendo.current === order.id) activarPedido(fresco);
 		} catch (error) {
 			console.error('Error al cargar el pedido:', error);
-			activarPedido(order);
+			if (abriendo.current === order.id) activarPedido(order);
 		} finally {
-			setLoadingOrderId(null);
+			if (abriendo.current === order.id) {
+				abriendo.current = null;
+				setLoadingOrderId(null);
+			}
 		}
 	};
 
@@ -673,12 +751,16 @@ function POSContent() {
 		guardarPedido({ ...order, id_cliente: cliente.id, cliente });
 	};
 
-	const handleUpdateUbicacion = async (ubicacion: Ubicacion | null) => {
+	/**
+	 * Tocar una ubicación. Con pedido abre ese pedido. Libre: con «mover» pasa allá el pedido actual;
+	 * si no, abre uno nuevo (o le pone la mesa al actual si está vacío y sin mesa, para no dejar pedidos vacíos).
+	 */
+	const handleUpdateUbicacion = async (ubicacion: Ubicacion | null, mover = false) => {
 		if (!ubicacion) {
 			const order = currentOrderRef.current;
 			setSelectedLocation(null);
 			if (order?.estado === 'pendiente') {
-				guardarPedido({ ...order, id_ubicacion: null, ubicacion: null, ubicacion_nombre: "Sin Ubicación" });
+				guardarPedido({ ...order, id_ubicacion: null, ubicacion: null, ubicacion_nombre: "Mostrador" });
 			}
 			return;
 		}
@@ -704,7 +786,8 @@ function POSContent() {
 		}
 
 		const order = currentOrderRef.current;
-		if (order?.estado === 'pendiente') {
+		const vacioSinMesa = order && !order.id_ubicacion && order.productos.length === 0;
+		if (order?.estado === 'pendiente' && (mover || vacioSinMesa)) {
 			setSelectedLocation(ubicacion);
 			guardarPedido({ ...order, id_ubicacion: ubicacion.id, ubicacion, ubicacion_nombre: ubicacion.nombre });
 			return;
@@ -715,7 +798,22 @@ function POSContent() {
 
 	const handleClearLocation = () => handleUpdateUbicacion(null);
 
+	// Pedidos con la eliminación en curso (también mientras se pregunta): un segundo clic no hace nada
+	const eliminando = useRef(new Set<string>());
+	const [eliminandoId, setEliminandoId] = useState<string | null>(null);
+
 	const eliminarPedido = async (order: Order) => {
+		if (eliminando.current.has(order.id)) return;
+		eliminando.current.add(order.id);
+		try {
+			await eliminarSinRepetir(order);
+		} finally {
+			eliminando.current.delete(order.id);
+			setEliminandoId(actual => actual === order.id ? null : actual);
+		}
+	};
+
+	const eliminarSinRepetir = async (order: Order) => {
 		const nombre = `${order.ubicacion?.nombre || order.ubicacion_nombre}${order.id_backend ? ` #${order.id_backend}` : ''}`;
 
 		const isConfirmed = await confirmDialog.confirm({
@@ -727,6 +825,7 @@ function POSContent() {
 		});
 
 		if (!isConfirmed) return;
+		setEliminandoId(order.id);
 
 		const idErp = (await cola.quitar(order.id)) ?? order.id_backend;
 
@@ -776,6 +875,7 @@ function POSContent() {
 
 			setPagando(null);
 			quitarPedido(order.id);
+			avisarCambioDeCatalogo();
 			// El siguiente cliente empieza limpio: lo que se escanee no puede caer en otro pedido pendiente
 			activarPedido(null);
 			if (clienteDefecto) setSelectedCliente(clienteDefecto);
@@ -820,6 +920,8 @@ function POSContent() {
 		teclas: {
 			F2: () => {
 				setActiveTab('products');
+				setVista("productos");
+				setMoviendo(false);
 				const buscador = document.getElementById(ID_BUSCADOR) as HTMLInputElement | null;
 				buscador?.focus();
 				buscador?.select();
@@ -828,6 +930,17 @@ function POSContent() {
 			F8: () => { createNewOrder(); },
 			F9: () => { if (permisos.devolver) setDevolucion(0); },
 			F10: () => { if (caja?.activa) abrirCaja(); },
+			F7: () => { if (usaComanda) alEnviarComanda(); },
+			F6: () => {
+				if (!listaUbicaciones.length) return;
+				setActiveTab('products');
+				setMoviendo(false);
+				setVista(actual => actual === "ubicaciones" ? "productos" : "ubicaciones");
+			},
+		},
+		onPedido: numero => {
+			const order = ordersRef.current.filter(o => o.estado === "pendiente")[numero - 1];
+			if (order) selectOrder(order);
 		},
 		onCantidad: cambio => {
 			const productos = currentOrderRef.current?.productos ?? [];
@@ -837,6 +950,88 @@ function POSContent() {
 		},
 	})
 
+	// Siempre las mismas funciones: el catálogo y los paneles no se vuelven a dibujar por cada producto agregado
+	const alAgregarProducto = useEvento(addProductToOrder)
+	const alCambiarCantidad = useEvento(updateProductQuantity)
+	const alQuitarProducto = useEvento(removeProductFromOrder)
+	const alCambiarProducto = useEvento(updateProductInOrder)
+	const alCambiarCliente = useEvento(handleUpdateCliente)
+	const alCobrar = useEvento(() => completeOrder())
+	const alPedidoNuevo = useEvento(() => { createNewOrder() })
+	const alAnularPedido = useEvento(cancelCurrentOrder)
+	const alElegirPedido = useEvento(selectOrder)
+	const alElegirUbicacion = useEvento(async (ubicacion: Ubicacion) => {
+		const mover = moviendo
+		setMoviendo(false)
+		setVista("productos")
+		await handleUpdateUbicacion(ubicacion, mover)
+	})
+	const alSinUbicacion = useEvento(() => {
+		setMoviendo(false)
+		setVista("productos")
+		handleClearLocation()
+	})
+	const alMostrador = useEvento(() => {
+		setVista("productos")
+		createNewOrder()
+	})
+	const alMoverUbicacion = useEvento(() => {
+		setMoviendo(true)
+		setVista("ubicaciones")
+		setActiveTab("products")
+	})
+	const alCancelarMover = useEvento(() => setMoviendo(false))
+	const alCambiarVista = useEvento((nueva: VistaPrincipal) => {
+		setVista(nueva)
+		setMoviendo(false)
+	})
+	const pendienteDeEnvio = useEvento((id: string) => cola.pendiente(id))
+
+	const idPedidoActual = currentOrder?.id ?? null
+	const idErpActual = currentOrder?.id_backend ?? null
+	useEffect(() => {
+		if (!usaComanda || !idPedidoActual || !idErpActual || enviados[idPedidoActual]) return
+		let vigente = true
+		enviadoDelPedido(idErpActual).then(enviado => {
+			if (vigente && enviado) setEnviados(actuales => ({ ...actuales, [idPedidoActual]: enviado }))
+		})
+		return () => { vigente = false }
+	}, [usaComanda, idPedidoActual, idErpActual, enviados])
+
+	/** Manda a preparar lo nuevo del pedido actual. Primero se asegura de que el ERP tenga lo último. */
+	const alEnviarComanda = useEvento(async () => {
+		const order = currentOrderRef.current
+		if (!order || order.estado !== "pendiente" || !order.productos.length || enviandoComanda) return
+		setEnviandoComanda(true)
+		try {
+			const guardado = await cola.asegurar(order.id)
+			const idErp = ordersRef.current.find(o => o.id === order.id)?.id_backend
+			if (!guardado || !idErp) {
+				avisar("No se puede enviar a cocina todavía: el pedido no está guardado en el servidor.", "error", 8000)
+				return
+			}
+			const comanda = await enviarComanda(idErp)
+			setEnviados(actuales => ({ ...actuales, [order.id]: comanda.enviado }))
+			const lineas = comanda.detalles.length
+			avisar(`${comanda.numero > 1 ? `Adición ${comanda.numero - 1}` : "Comanda"} de ${comanda.ubicacion} enviada: ${lineas} ${lineas === 1 ? "línea" : "líneas"}.`, "success", 4000)
+			if (comandaCaja.imprimir) imprimirComanda(comanda)
+		} catch {
+			// apiClient ya mostró lo que respondió el ERP
+		} finally {
+			setEnviandoComanda(false)
+		}
+	})
+
+	const pendientes = orders.filter(o => o.estado === "pendiente")
+	const nombreEmpresa = empresa?.razon_social || "Punto de venta"
+	const iniciales = (empresa?.razon_social || "PE").replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]).join("").toUpperCase() || "PE"
+	const logoEmpresa = empresa?.logo
+		? (empresa.logo.startsWith('http') ? empresa.logo : `https://porfaolioerpbucket.nyc3.digitaloceanspaces.com/${empresa.logo}`)
+		: null
+	const inicialesUsuario = user?.firstname ? user.firstname.slice(0, 2).toUpperCase() : (user?.username || 'US').slice(0, 2).toUpperCase()
+	const oscuro = theme === "dark"
+	const cambiarTema = () => setTheme(oscuro ? "light" : "dark")
+
 	if (!isAuthenticated && !loading) {
 		return <LoginPage />
 	}
@@ -844,342 +1039,422 @@ function POSContent() {
 	if (loading) {
 		return (
 			<div className="min-h-screen bg-background flex items-center justify-center">
-				<div className="text-center">
-					<div className="animate-spin rounded-full h-32 w-32 border-b-2 border-primary mx-auto"></div>
-					<p className="mt-4 text-foreground">Verificando autenticación...</p>
+				<div className="flex flex-col items-center gap-4">
+					<div className="h-10 w-10 animate-spin rounded-full border-[3px] border-primary/20 border-t-primary" />
+					<p className="text-sm font-medium text-muted-foreground">Verificando la sesión…</p>
 				</div>
 			</div>
 		)
 	}
 
-	return (
-		<div className="h-screen flex flex-col bg-background">
-			<header className="border-b border-border bg-card/70 backdrop-blur-xl sticky top-0 z-50">
-				{/* Header sin cambios (igual que en tu código actual) */}
-				<div className="flex h-14 items-center justify-between px-4 sm:px-6">
-					{/* Logo + nombre empresa */}
-					<div className="flex items-center gap-2">
-						{empresa?.logo ? (
-							<img
-								src={empresa.logo.startsWith('http') ? empresa.logo : `https://porfaolioerpbucket.nyc3.digitaloceanspaces.com/${empresa.logo}`}
-								className="h-7 w-7 rounded-lg object-cover"
-								alt="logo"
-							/>
-						) : (
-							<div className="h-7 w-7 rounded-lg bg-primary/20 flex items-center justify-center">
-								<span className="text-xs font-black text-primary">
-									{empresa?.razon_social?.charAt(0) || 'P'}
-									{empresa?.razon_social?.charAt(1) || 'P'}
-								</span>
-							</div>
-						)}
-						<h1 className="text-sm font-bold hidden sm:block">{empresa?.razon_social || "POS"}</h1>
-					</div>
+	// --- PIEZAS COMPARTIDAS ---
 
-					{/* Selector de bodega */}
-					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<Button variant="outline" size="sm" className="h-8 gap-1 px-2">
-								<Warehouse className="h-4 w-4" />
-								<span className="text-xs truncate max-w-[100px]">
-									{selectedBodega ? `${selectedBodega.codigo} - ${selectedBodega.nombre}` : "Bodega"}
-								</span>
-								<ChevronDown className="h-3 w-3" />
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent className="w-64 p-1">
-							<div className="relative mb-1">
-								<Search className="absolute left-2 top-1/2 -translate-y-1/2 h-3 w-3 text-muted-foreground" />
-								<Input
-									placeholder="Buscar bodega..."
-									value={searchBodega}
-									onChange={(e) => setSearchBodega(e.target.value)}
-									className="pl-6 h-6 text-xs"
-								/>
-							</div>
-							<div className="max-h-44 overflow-auto">
-								{loadingBodegas ? (
-									<div className="text-center py-2">
-										<div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary mx-auto"></div>
-										<p className="text-[10px] mt-1 text-muted-foreground">Cargando bodegas...</p>
-									</div>
-								) : bodegasResultado.length > 0 ? (
-									bodegasResultado.map((bodega) => (
-										<DropdownMenuItem
-											key={bodega.id}
-											onClick={() => {
-												setSearchBodega("");
-												handleUpdateBodega(bodega);
-											}}
-											className="flex flex-col items-start p-2 mb-1"
-										>
-											<div className="font-medium text-[11px] leading-tight">
-												{bodega.codigo} - {bodega.nombre}
-											</div>
-											<div className="text-[10px] text-muted-foreground">{bodega.ubicacion}</div>
-										</DropdownMenuItem>
-									))
-								) : (
-									<div className="text-center py-2 text-muted-foreground text-[11px]">
-										{allBodegas.length === 0 ? "No tiene bodegas asignadas" : "Sin resultados"}
-									</div>
-								)}
-							</div>
-						</DropdownMenuContent>
-					</DropdownMenu>
+	const logo = (tamano: string) => logoEmpresa ? (
+		<img src={logoEmpresa} alt="" className={`${tamano} shrink-0 rounded-lg bg-white object-contain p-0.5`} />
+	) : (
+		<div className={`${tamano} flex shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-[#1d4ed8] to-[#0e7490] text-[13px] font-bold text-white`}>
+			{iniciales}
+		</div>
+	)
 
-					{/* Botón de pedidos pendientes (solo en desktop/tablet) */}
-					<Button
-						variant="ghost"
-						size="sm"
-						onClick={() => setShowOrdersTable(true)}
-						className="hidden md:flex h-8 gap-1 text-muted-foreground"
-					>
-						<Table className="h-4 w-4" />
-						<span className="text-xs">Pedidos</span>
-						<Badge variant="secondary" className="h-5 px-1 text-[10px]">
-							{orders.filter(o => o.estado === "pendiente").length}
-						</Badge>
-					</Button>
-
-					{caja?.activa && (
-						<Button
-							variant={caja.turno ? "ghost" : "outline"}
-							size="sm"
-							onClick={() => abrirCaja()}
-							title={caja.turno ? caja.turno.avisos[0] ?? "Retiros y cierre de caja" : "Abrir la caja para cobrar"}
-							className={`h-8 gap-1 px-2 ${caja.turno ? "text-muted-foreground" : "border-amber-500/60 text-amber-700 dark:text-amber-400"}`}
-						>
-							<Vault className="h-4 w-4" />
-							<span className={caja.turno ? "hidden text-xs sm:inline" : "text-xs"}>{caja.turno ? "Caja" : "Abrir caja"}</span>
-							{caja.turno && <span className={`h-2 w-2 rounded-full ${caja.turno.avisos.length ? "bg-amber-500" : "bg-emerald-500"}`} />}
-						</Button>
-					)}
-
-					{/* Botón de tema */}
-					<Button
-						variant="ghost"
-						size="icon"
-						onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-						className="hidden sm:flex h-8 w-8"
-					>
-						{theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-					</Button>
-
-					{/* Menú de usuario */}
-					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<Button variant="ghost" className="h-8 w-8 rounded-full p-0">
-								<div className="relative h-7 w-7 rounded-full bg-primary/20 flex items-center justify-center">
-									<span className="text-xs font-bold">
-										{user?.firstname ? user.firstname.slice(0, 2).toUpperCase() : 'US'}
+	const selectorBodega = (compacto = false) => (
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<button
+					className={`group inline-flex h-9 min-w-0 max-w-full items-center gap-2 rounded-lg border px-2.5 text-left shadow-xs transition-colors hover:bg-surface-2 ${selectedBodega ? "border-input bg-card" : "border-warning-line bg-warning-soft text-warning"}`}
+					title="Cambiar de bodega"
+				>
+					<Warehouse className={`h-4 w-4 shrink-0 ${selectedBodega ? "text-muted-foreground" : ""}`} />
+					{!compacto && <span className="hidden text-[11px] font-medium text-muted-foreground xl:inline">Bodega</span>}
+					<span className={`truncate text-[13px] font-semibold ${compacto ? "" : "max-w-[220px]"}`}>
+						{selectedBodega ? selectedBodega.nombre : "Elegir bodega"}
+					</span>
+					<ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-180" />
+				</button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent align="start" className="w-72 p-1.5">
+				<div className="relative mb-1.5">
+					<Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+					<Input
+						placeholder="Buscar bodega…"
+						value={searchBodega}
+						onChange={(e) => setSearchBodega(e.target.value)}
+						onKeyDown={(e) => { if (e.key.length === 1) e.stopPropagation() }}
+						className="h-8 pl-8 text-[13px]"
+					/>
+				</div>
+				<div className="max-h-64 overflow-auto">
+					{loadingBodegas ? (
+						<div className="flex items-center justify-center gap-2 py-4 text-xs text-muted-foreground">
+							<span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/25 border-t-primary" />
+							Cargando bodegas…
+						</div>
+					) : bodegasResultado.length > 0 ? (
+						bodegasResultado.map((bodega) => {
+							const elegida = selectedBodega?.id === bodega.id
+							return (
+								<DropdownMenuItem
+									key={bodega.id}
+									onClick={() => {
+										setSearchBodega("");
+										handleUpdateBodega(bodega);
+									}}
+									className={`items-start gap-2.5 py-2 ${elegida ? "bg-primary-soft" : ""}`}
+								>
+									<span className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md ${elegida ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+										<Warehouse className="h-3.5 w-3.5" />
 									</span>
-								</div>
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent align="end" className="w-56">
-							<DropdownMenuLabel>{user?.username || 'Usuario'}</DropdownMenuLabel>
-							<DropdownMenuSeparator />
-							<DropdownMenuItem onClick={() => setTheme(theme === "dark" ? "light" : "dark")} className="sm:hidden">
-								{theme === "dark" ? "Modo claro" : "Modo oscuro"}
-							</DropdownMenuItem>
-							<DropdownMenuItem onClick={() => setShowOrdersTable(true)} className="md:hidden">
-								Ver pedidos pendientes ({orders.filter(o => o.estado === "pendiente").length})
-							</DropdownMenuItem>
-							{permisos.devolver && (
-								<DropdownMenuItem onClick={() => setDevolucion(0)}>
-									Devolución <span className="ml-auto hidden text-xs text-muted-foreground lg:inline">F9</span>
+									<span className="min-w-0 flex-1">
+										<span className="block truncate text-[13px] font-semibold">{bodega.nombre}</span>
+										<span className="block truncate text-[11.5px] text-muted-foreground">
+											{bodega.codigo}{bodega.ubicacion ? ` · ${bodega.ubicacion}` : ""}
+										</span>
+									</span>
+									{elegida && <Check className="mt-1.5 h-4 w-4 text-primary" />}
 								</DropdownMenuItem>
-							)}
-							<div className="hidden px-2 py-1.5 text-xs text-muted-foreground lg:block">
-								<p className="mb-1 font-semibold">Teclado</p>
-								<p>F2 buscar · F4 cobrar · F8 pedido nuevo</p>
-								<p>{permisos.devolver && "F9 devolución · "}{caja?.activa && "F10 caja · "}+ y − cantidad</p>
-								<p>3*código agrega 3</p>
-							</div>
-							<DropdownMenuSeparator />
-							<DropdownMenuItem onClick={handleLogout} className="text-destructive">
-								Cerrar sesión
-							</DropdownMenuItem>
-						</DropdownMenuContent>
-					</DropdownMenu>
+							)
+						})
+					) : (
+						<div className="py-4 text-center text-xs text-muted-foreground">
+							{allBodegas.length === 0 ? "No tienes bodegas asignadas en el ERP" : "Sin resultados"}
+						</div>
+					)}
 				</div>
-			</header>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	)
 
-			<AvisoGuardado
-				estado={cola.estado}
-				orders={orders}
-				onReintentar={cola.enviarTodos}
-				onVerPedido={selectOrder}
-			/>
+	const estadoCaja = caja?.activa ? (
+		<button
+			onClick={() => abrirCaja()}
+			title={caja.turno ? caja.turno.avisos[0] ?? "Retiros, ingresos y cierre de caja (F10)" : "Abrir la caja para cobrar (F10)"}
+			className={`inline-flex h-9 shrink-0 items-center gap-2 rounded-lg border px-2.5 text-[13px] font-semibold shadow-xs transition-colors ${caja.turno
+				? caja.turno.avisos.length
+					? "border-warning-line bg-warning-soft text-warning hover:border-warning"
+					: "border-success-line bg-success-soft text-success hover:border-success"
+				: "border-warning bg-warning text-warning-foreground hover:bg-warning/90"
+				}`}
+		>
+			<Vault className="h-4 w-4" />
+			<span className="hidden sm:inline">{caja.turno ? "Caja abierta" : "Abrir caja"}</span>
+			{caja.turno && (
+				<span className="relative flex h-2 w-2">
+					<span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-current opacity-40" />
+					<span className="relative inline-flex h-2 w-2 rounded-full bg-current" />
+				</span>
+			)}
+		</button>
+	) : null
 
-			{/* ========== LAYOUT PARA ESCRITORIO (>= lg) ========== */}
-			{!isMobile && <div className="hidden lg:flex flex-row flex-1 min-h-0 overflow-hidden relative">
-				{/* Panel de gestión de pedidos */}
-				<div className="flex-shrink-0 border-r border-border overflow-y-auto bg-muted/20">
-					<OrdersManagerPanel
-						orders={orders}
-						currentOrder={currentOrder}
-						onSelectOrder={selectOrder}
-						onNewOrder={() => createNewOrder()}
-						loadingOrderId={loadingOrderId}
-					/>
+	const listaAtajos = (
+		<div className="grid gap-1 p-1 text-[13px]">
+			{[
+				["F2", "Buscar producto"],
+				["F4", "Cobrar"],
+				["F8", "Pedido nuevo"],
+				["Alt+1…9", "Ir al pedido abierto"],
+				...(usaComanda ? [["F7", "Enviar a cocina"]] : []),
+				...(listaUbicaciones.length ? [["F6", "Mesas y ubicaciones"]] : []),
+				...(permisos.devolver ? [["F9", "Devolución"]] : []),
+				...(caja?.activa ? [["F10", "Caja"]] : []),
+				["+ / −", "Cantidad del último"],
+				["3*código", "Agrega 3 unidades"],
+			].map(([tecla, texto]) => (
+				<div key={tecla} className="flex items-center justify-between gap-6 rounded-md px-2 py-1">
+					<span className="text-muted-foreground">{texto}</span>
+					<kbd className="tecla text-foreground">{tecla}</kbd>
 				</div>
+			))}
+		</div>
+	)
 
-				{/* Área central */}
-				<div className="flex-1 flex flex-col overflow-hidden min-h-0">
-					<LocationSelector
-						selectedLocation={selectedLocation}
-						onLocationSelect={handleUpdateUbicacion}
-						occupiedLocationIds={occupiedLocationIds}
-						onClearLocation={handleClearLocation}
-					/>
-					<div className="flex-1 overflow-auto">
-						<ProductGrid
-							onProductSelect={addProductToOrder}
-							bodegaId={selectedBodega?.id ?? null}
-							selectedCliente={selectedCliente}
-						/>
+	const menuUsuario = (lado: "right" | "bottom") => (
+		<DropdownMenu>
+			<DropdownMenuTrigger asChild>
+				<button
+					title={user?.username || "Usuario"}
+					className={lado === "right"
+						? "flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-[#7ea6ff] to-[#1d4ed8] text-[13px] font-bold text-white ring-2 ring-white/10 transition hover:ring-white/30"
+						: "flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#7ea6ff] to-[#1d4ed8] text-xs font-bold text-white"}
+				>
+					{inicialesUsuario}
+				</button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent side={lado} align="end" sideOffset={10} className="w-64">
+				<div className="flex items-center gap-3 px-2 py-2">
+					<div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#7ea6ff] to-[#1d4ed8] text-xs font-bold text-white">
+						{inicialesUsuario}
+					</div>
+					<div className="min-w-0">
+						<p className="truncate text-sm font-semibold">{user?.name || user?.firstname || user?.username || "Usuario"}</p>
+						<p className="truncate text-xs text-muted-foreground">{user?.email || nombreEmpresa}</p>
 					</div>
 				</div>
+				<DropdownMenuSeparator />
+				<DropdownMenuItem onClick={cambiarTema}>
+					{oscuro ? <Sun /> : <Moon />}
+					{oscuro ? "Modo claro" : "Modo oscuro"}
+				</DropdownMenuItem>
+				<DropdownMenuSeparator />
+				<DropdownMenuLabel className="text-xs font-medium text-muted-foreground">Comanda en esta caja</DropdownMenuLabel>
+				<DropdownMenuItem onSelect={e => { e.preventDefault(); cambiarComandaCaja({ usar: !usaComanda }) }}>
+					<ChefHat />
+					Enviar pedidos a cocina
+					{usaComanda && <Check className="ml-auto" />}
+				</DropdownMenuItem>
+				{usaComanda && (
+					<>
+						<DropdownMenuItem onSelect={e => { e.preventDefault(); cambiarComandaCaja({ imprimir: !comandaCaja.imprimir }) }}>
+							<Printer />
+							Imprimir al enviar
+							{comandaCaja.imprimir && <Check className="ml-auto" />}
+						</DropdownMenuItem>
+						<DropdownMenuItem onClick={() => window.open("/comanda", "_blank")}>
+							<ChefHat />
+							Abrir pantalla de comanda
+						</DropdownMenuItem>
+					</>
+				)}
+				<DropdownMenuItem onClick={() => setShowOrdersTable(true)} className="lg:hidden">
+					<ClipboardList />
+					Pedidos y ventas
+					<span className="ml-auto text-xs text-muted-foreground">{pendientes.length}</span>
+				</DropdownMenuItem>
+				{permisos.devolver && (
+					<DropdownMenuItem onClick={() => setDevolucion(0)} className="lg:hidden">
+						<Undo2 />
+						Devolución
+					</DropdownMenuItem>
+				)}
+				<DropdownMenuSeparator />
+				<DropdownMenuItem onClick={handleLogout} className="text-destructive focus:bg-destructive-soft focus:text-destructive">
+					<LogOut />
+					Cerrar sesión
+				</DropdownMenuItem>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	)
 
-				{/* OrderPanel */}
-				<div className="flex-shrink-0">
-					<OrderPanel
-						currentOrder={currentOrder}
-						onCompleteOrder={() => completeOrder()}
-						onNewOrder={() => createNewOrder()}
-						onUpdateQuantity={updateProductQuantity}
-						onRemoveProduct={removeProductFromOrder}
-						onUpdateProduct={updateProductInOrder}
-						onUpdateCliente={handleUpdateCliente}
-						onCancelOrder={cancelCurrentOrder}
-						selectedCliente={selectedCliente}
-						selectedBodega={selectedBodega}
-						ivaIncluido={ivaIncluido}
-						porcentajePropina={porcentajePropina}
-						permisos={permisos}
-					/>
-				</div>
-			</div>}
+	const panelPedido = (movil: boolean) => (
+		<OrderPanel
+			currentOrder={currentOrder}
+			onCompleteOrder={alCobrar}
+			onNewOrder={alPedidoNuevo}
+			onUpdateQuantity={alCambiarCantidad}
+			onRemoveProduct={alQuitarProducto}
+			onUpdateProduct={alCambiarProducto}
+			onUpdateCliente={alCambiarCliente}
+			onCancelOrder={alAnularPedido}
+			eliminando={!!currentOrder && eliminandoId === currentOrder.id}
+			selectedCliente={selectedCliente}
+			selectedBodega={selectedBodega}
+			ivaIncluido={ivaIncluido}
+			disableCollapse={movil}
+			porcentajePropina={porcentajePropina}
+			permisos={permisos}
+			onMoverUbicacion={listaUbicaciones.length ? alMoverUbicacion : undefined}
+			comanda={usaComanda ? { enviado: currentOrder ? enviados[currentOrder.id] ?? null : null, enviando: enviandoComanda, onEnviar: alEnviarComanda } : undefined}
+		/>
+	)
 
-			{/* ========== LAYOUT PARA MÓVIL/TABLET (< lg) ========== */}
-			{isMobile && <div className="lg:hidden flex flex-col flex-1 min-h-0 overflow-hidden relative">
-				{/* LocationSelector solo cuando no estamos en la pestaña de pedidos (opcional) */}
-				{activeTab !== 'orders' && activeTab !== 'order' && (
-					<div className="flex-shrink-0 border-b border-border">
-						<LocationSelector
-							selectedLocation={selectedLocation}
-							onLocationSelect={handleUpdateUbicacion}
-							occupiedLocationIds={occupiedLocationIds}
-							onClearLocation={handleClearLocation}
+	const catalogo = (
+		<ProductGrid
+			onProductSelect={alAgregarProducto}
+			bodegaId={selectedBodega?.id ?? null}
+			empresaId={empresa?.id ?? null}
+			selectedCliente={selectedCliente}
+		/>
+	)
+
+	const verMapa = vista === "ubicaciones" && listaUbicaciones.length > 0
+	const ocupadas = new Set(pendientes.filter(o => o.id_ubicacion).map(o => o.id_ubicacion)).size
+
+	const contenido = (
+		<>
+			<div className={verMapa ? "hidden" : "contents"}>{catalogo}</div>
+			{verMapa && (
+				<MapaUbicaciones
+					ubicaciones={listaUbicaciones}
+					cargando={cargandoUbicaciones}
+					pedidos={pendientes}
+					pedidoActual={currentOrder}
+					moviendo={moviendo}
+					onElegir={alElegirUbicacion}
+					onMostrador={alMostrador}
+					onSinUbicacion={alSinUbicacion}
+					onCancelarMover={alCancelarMover}
+				/>
+			)}
+		</>
+	)
+
+	const pestanas = (
+		<PestanasPedidos
+			pedidos={pendientes}
+			idActual={currentOrder?.id ?? null}
+			cargandoId={loadingOrderId}
+			pendienteDeEnvio={pendienteDeEnvio}
+			onElegir={alElegirPedido}
+			onNuevo={alMostrador}
+			vista={verMapa ? "ubicaciones" : "productos"}
+			onVista={alCambiarVista}
+			ubicaciones={{ total: listaUbicaciones.length, ocupadas }}
+		/>
+	)
+
+	const formatoPeso = (valor: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(valor)
+
+	return (
+		<div className="flex h-screen overflow-hidden bg-background">
+			{/* ========== RIEL LATERAL (escritorio) ========== */}
+			{!isMobile && (
+				<aside className="hidden w-[76px] shrink-0 flex-col items-center gap-1 bg-sidebar px-2 py-3 lg:flex">
+					<div className="mb-3" title={nombreEmpresa}>{logo("h-11 w-11")}</div>
+
+					<nav className="flex flex-col items-center gap-1">
+						<BotonRiel
+							icono={ShoppingCart}
+							texto="Vender"
+							tecla="F2"
+							activo
+							onClick={() => {
+								const buscador = document.getElementById(ID_BUSCADOR) as HTMLInputElement | null
+								buscador?.focus()
+							}}
 						/>
+						<BotonRiel icono={Plus} texto="Nuevo" tecla="F8" onClick={() => createNewOrder()} />
+						<BotonRiel icono={ClipboardList} texto="Pedidos" cuenta={pendientes.length} onClick={() => setShowOrdersTable(true)} />
+						{usaComanda && <BotonRiel icono={ChefHat} texto="Comanda" onClick={() => window.open("/comanda", "_blank")} />}
+						{caja?.activa && <BotonRiel icono={Vault} texto="Caja" tecla="F10" onClick={() => abrirCaja()} />}
+						{permisos.devolver && <BotonRiel icono={Undo2} texto="Devolver" tecla="F9" onClick={() => setDevolucion(0)} />}
+					</nav>
+
+					<div className="mt-auto flex flex-col items-center gap-1">
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<button title="Atajos de teclado" className="flex h-10 w-10 items-center justify-center rounded-xl text-[#6b7686] transition-colors hover:bg-sidebar-accent hover:text-white">
+									<Keyboard className="h-5 w-5" />
+								</button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent side="right" align="end" sideOffset={10} className="w-64">
+								<DropdownMenuLabel>Atajos de teclado</DropdownMenuLabel>
+								{listaAtajos}
+							</DropdownMenuContent>
+						</DropdownMenu>
+						<button
+							onClick={cambiarTema}
+							title={oscuro ? "Modo claro" : "Modo oscuro"}
+							className="flex h-10 w-10 items-center justify-center rounded-xl text-[#6b7686] transition-colors hover:bg-sidebar-accent hover:text-white"
+						>
+							{oscuro ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
+						</button>
+						<div className="my-1 h-px w-8 bg-sidebar-border" />
+						{menuUsuario("right")}
 					</div>
+				</aside>
+			)}
+
+			<div className="flex min-w-0 flex-1 flex-col">
+				{/* ========== BARRA SUPERIOR ========== */}
+				<header className="sticky top-0 z-40 flex h-[60px] shrink-0 items-center gap-3 border-b bg-card/90 px-3 backdrop-blur-md sm:px-5">
+					{isMobile && logo("h-9 w-9")}
+					<div className="hidden min-w-0 sm:block lg:mr-2">
+						<h1 className="truncate text-[15px] font-semibold leading-tight tracking-[-0.01em]">{nombreEmpresa}</h1>
+						<p className="hidden truncate text-xs text-muted-foreground sm:block">
+							{empresa?.nit ? `NIT ${empresa.nit}${empresa.dv ? `-${empresa.dv}` : ""} · ` : ""}Punto de venta
+						</p>
+					</div>
+
+					<div className="hidden h-8 w-px bg-border sm:block" />
+					<div className="min-w-0 flex-1 sm:flex-none">{selectorBodega(isMobile)}</div>
+
+					<div className="ml-auto flex items-center gap-2">
+						<EnVivo canal={canalPedidos} />
+						{estadoCaja}
+						{!isMobile && <Reloj />}
+						{isMobile && menuUsuario("bottom")}
+					</div>
+				</header>
+
+				<AvisoGuardado
+					estado={cola.estado}
+					orders={orders}
+					onReintentar={cola.enviarTodos}
+					onVerPedido={selectOrder}
+				/>
+
+				{/* ========== ESCRITORIO (>= lg) ========== */}
+				{!isMobile && (
+					<>
+						{pestanas}
+						<div className="relative hidden min-h-0 flex-1 overflow-hidden lg:flex">
+							<main className="min-h-0 min-w-0 flex-1 overflow-auto">{contenido}</main>
+							{panelPedido(false)}
+						</div>
+					</>
 				)}
 
-				{/* Contenido según pestaña activa */}
-				<div className="flex-1 overflow-auto">
-					{activeTab === 'products' && (
-						<ProductGrid
-							onProductSelect={addProductToOrder}
-							bodegaId={selectedBodega?.id ?? null}
-							selectedCliente={selectedCliente}
-						/>
-					)}
-					{activeTab === 'order' && (
-						<OrderPanel
-							currentOrder={currentOrder}
-							onCompleteOrder={() => completeOrder()}
-							onNewOrder={() => createNewOrder()}
-							onUpdateQuantity={updateProductQuantity}
-							onRemoveProduct={removeProductFromOrder}
-							onUpdateProduct={updateProductInOrder}
-							onUpdateCliente={handleUpdateCliente}
-							onCancelOrder={cancelCurrentOrder}
-							selectedCliente={selectedCliente}
-							selectedBodega={selectedBodega}
-							ivaIncluido={ivaIncluido}
-							disableCollapse={true}
-							porcentajePropina={porcentajePropina}
-							permisos={permisos}
-						/>
-					)}
-					{activeTab === 'orders' && (
-						<OrdersManagerPanel
-							orders={orders}
-							currentOrder={currentOrder}
-							onSelectOrder={selectOrder}
-							onNewOrder={() => createNewOrder()}
-							loadingOrderId={loadingOrderId}
-							disableCollapse={true}
-						/>
-					)}
-				</div>
+				{/* ========== MÓVIL / TABLETA (< lg) ========== */}
+				{isMobile && (
+					<div className="relative flex min-h-0 flex-1 flex-col overflow-hidden lg:hidden">
+						{activeTab !== 'orders' && pestanas}
 
-				{/* Barra inferior con 3 botones (pestañas) */}
-				<div className="bg-background/95 backdrop-blur-md border-t border-border/50 shadow-lg rounded-t-2xl">
-					<div className="flex items-stretch justify-around p-1.5 gap-1">
-						{/* Productos */}
-						<button
-							onClick={() => setActiveTab('products')}
-							className={`flex-1 flex flex-col items-center justify-center gap-1 py-2 rounded-xl transition-all duration-200 ${activeTab === 'products'
-								? 'bg-primary/15 text-primary shadow-sm ring-1 ring-primary/20'
-								: 'text-muted-foreground hover:bg-muted/40 active:scale-95'
-								}`}
-						>
-							<Package className={`h-5 w-5 ${activeTab === 'products' ? 'text-primary' : ''}`} />
-							<span className="text-[11px] font-medium">Productos</span>
-						</button>
-
-						{/* Pedido actual */}
-						<button
-							onClick={() => setActiveTab('order')}
-							className={`flex-1 flex flex-col items-center justify-center gap-1 py-2 rounded-xl transition-all duration-200 relative ${activeTab === 'order'
-								? 'bg-primary/15 text-primary shadow-sm ring-1 ring-primary/20'
-								: 'text-muted-foreground hover:bg-muted/40 active:scale-95'
-								}`}
-						>
-							<div className="relative">
-								<ShoppingCart className={`h-5 w-5 ${activeTab === 'order' ? 'text-primary' : ''}`} />
-								{currentOrder && currentOrder.productos.length > 0 && (
-									<span className="absolute -top-2 -right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold text-destructive-foreground">
-										{currentOrder.productos.length}
-									</span>
-								)}
-							</div>
-							<span className="text-[11px] font-medium">Pedido</span>
-							{currentOrder && currentOrder.total > 0 && (
-								<span className="text-[10px] font-bold text-primary leading-tight mt-0.5">
-									{new Intl.NumberFormat("es-CO", {
-										style: "currency",
-										currency: "COP",
-										minimumFractionDigits: 0,
-									}).format(currentOrder.total)}
-								</span>
+						<div className="min-h-0 flex-1 overflow-auto">
+							<div className={activeTab === 'products' ? "contents" : "hidden"}>{contenido}</div>
+							{activeTab === 'order' && panelPedido(true)}
+							{activeTab === 'orders' && (
+								<OrdersManagerPanel
+									orders={orders}
+									currentOrder={currentOrder}
+									onSelectOrder={order => {
+										selectOrder(order)
+										setActiveTab('order')
+									}}
+									onNewOrder={() => {
+										createNewOrder()
+										setActiveTab('products')
+									}}
+									loadingOrderId={loadingOrderId}
+									disableCollapse={true}
+								/>
 							)}
-						</button>
+						</div>
 
-						{/* Lista de pedidos */}
-						<button
-							onClick={() => setActiveTab('orders')}
-							className={`flex-1 flex flex-col items-center justify-center gap-1 py-2 rounded-xl transition-all duration-200 relative ${activeTab === 'orders'
-								? 'bg-primary/15 text-primary shadow-sm ring-1 ring-primary/20'
-								: 'text-muted-foreground hover:bg-muted/40 active:scale-95'
-								}`}
-						>
-							<div className="relative">
-								<ClipboardList className={`h-5 w-5 ${activeTab === 'orders' ? 'text-primary' : ''}`} />
-								{orders.filter(o => o.estado === 'pendiente').length > 0 && (
-									<span className="absolute -top-2 -right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold text-destructive-foreground">
-										{orders.filter(o => o.estado === 'pendiente').length}
-									</span>
-								)}
+						{/* Barra inferior */}
+						<nav className="shrink-0 border-t bg-card/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-md">
+							<div className="grid grid-cols-3 gap-1.5">
+								{([
+									{ id: 'products', texto: 'Productos', icono: Package, cuenta: 0 },
+									{ id: 'order', texto: 'Pedido', icono: ShoppingCart, cuenta: currentOrder?.productos.length ?? 0 },
+									{ id: 'orders', texto: 'Abiertos', icono: ClipboardList, cuenta: pendientes.length },
+								] as const).map(({ id, texto, icono: Icono, cuenta }) => {
+									const activo = activeTab === id
+									return (
+										<button
+											key={id}
+											onClick={() => setActiveTab(id)}
+											className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 transition-all active:scale-95 ${activo ? 'bg-primary-soft text-primary' : 'text-muted-foreground hover:bg-accent'}`}
+										>
+											<span className="relative">
+												<Icono className="h-5 w-5" />
+												{cuenta > 0 && (
+													<span className="absolute -right-2.5 -top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[9.5px] font-bold text-primary-foreground ring-2 ring-card">
+														{cuenta}
+													</span>
+												)}
+											</span>
+											<span className="text-[11px] font-semibold">{texto}</span>
+											{id === 'order' && currentOrder && currentOrder.total > 0 && (
+												<span className="cifra text-[10.5px] font-bold leading-none text-primary">{formatoPeso(currentOrder.total)}</span>
+											)}
+										</button>
+									)
+								})}
 							</div>
-							<span className="text-[11px] font-medium">Pedidos</span>
-						</button>
+						</nav>
 					</div>
-				</div>
-			</div>}
+				)}
+			</div>
 
 			{devolucion !== null && (
 				<DevolucionModal
@@ -1196,7 +1471,6 @@ function POSContent() {
 				/>
 			)}
 
-			{/* Modales (para escritorio y consistencia) */}
 			{showOrdersTable && (
 				<OrdersTableView
 					orders={orders}
@@ -1236,6 +1510,75 @@ function POSContent() {
 				/>
 			)}
 		</div>
+	)
+}
+
+/** Hora y fecha en la barra: el cajero no tiene que salir del POS para mirarla. */
+function Reloj() {
+	const [ahora, setAhora] = useState<Date | null>(null)
+	useEffect(() => {
+		setAhora(new Date())
+		const intervalo = setInterval(() => setAhora(new Date()), 20000)
+		return () => clearInterval(intervalo)
+	}, [])
+	if (!ahora) return null
+	const fecha = ahora.toLocaleDateString("es-CO", { weekday: "long", day: "numeric", month: "short" })
+	return (
+		<div className="hidden items-center gap-2 rounded-lg px-2 text-right xl:flex">
+			<div>
+				<p className="cifra text-[13px] font-semibold leading-tight">{ahora.toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}</p>
+				<p className="text-[11px] leading-tight text-muted-foreground">{fecha.charAt(0).toUpperCase() + fecha.slice(1)}</p>
+			</div>
+		</div>
+	)
+}
+
+/** Si las otras cajas se ven al instante. Sin conexión, los pedidos se siguen guardando y se ponen al día al volver. */
+function EnVivo({ canal }: { canal: 'privado' | 'publico' | 'sin-conexion' }) {
+	const enVivo = canal !== 'sin-conexion'
+	return (
+		<span
+			title={enVivo
+				? "Los pedidos de las otras cajas aparecen al instante"
+				: "Sin conexión en tiempo real: los cambios de otras cajas aparecerán cuando vuelva"}
+			className={`hidden h-9 items-center gap-1.5 rounded-lg px-2 text-[12px] font-semibold md:inline-flex ${enVivo ? "text-success" : "bg-warning-soft text-warning"}`}
+		>
+			<span className="relative flex h-2 w-2">
+				{enVivo && <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-current opacity-40" />}
+				<span className="relative inline-flex h-2 w-2 rounded-full bg-current" />
+			</span>
+			{enVivo ? "En vivo" : "Sin tiempo real"}
+		</span>
+	)
+}
+
+/** Botón del riel oscuro, como el menú lateral del ERP. */
+function BotonRiel({ icono: Icono, texto, tecla, activo, onClick, cuenta }: {
+	icono: typeof Package
+	texto: string
+	tecla?: string
+	activo?: boolean
+	onClick: () => void
+	cuenta?: number
+}) {
+	return (
+		<button
+			onClick={onClick}
+			title={tecla ? `${texto} (${tecla})` : texto}
+			className={`group relative flex w-[60px] flex-col items-center gap-1 rounded-xl px-1 py-2 text-[10.5px] font-medium transition-colors ${activo
+				? "bg-sidebar-accent text-white"
+				: "text-sidebar-foreground hover:bg-sidebar-accent hover:text-white"
+				}`}
+		>
+			{activo && <span className="absolute -left-[6px] top-2.5 bottom-2.5 w-[3px] rounded-r-full bg-sidebar-primary" />}
+			<Icono className={`h-5 w-5 transition-colors ${activo ? "text-sidebar-primary" : "text-[#6b7686] group-hover:text-[#c4ccd8]"}`} />
+			<span className="leading-none">{texto}</span>
+			{!!cuenta && (
+				<span className="absolute right-1.5 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-sidebar-primary px-1 text-[9.5px] font-bold text-sidebar-primary-foreground">
+					{cuenta}
+				</span>
+			)}
+		</button>
 	)
 }
 

@@ -3,118 +3,156 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* ══════════════════════════════════════════════════════════════════════
+   POS — sistema de diseño
+   Mismos colores que Portafolio ERP (.pv en panel.css) y el panel de
+   Portafolio Shop (.admin en admin.css): tinta #101828, azul #1d4ed8,
+   líneas #e4e7ec y barra lateral #0c1322.
+   ══════════════════════════════════════════════════════════════════════ */
+
 :root {
-  /* NIVEL 0 — fondo principal */
-  --background: #eef2f7;
-  --foreground: #0f172a;
-  
-  /* NIVEL 2 — cards (más claras que el fondo) */
+  --background: #f5f6f8;
+  --foreground: #101828;
+
   --card: #ffffff;
-  --card-foreground: #0f172a;
-  
-  /* NIVEL 3 — elementos flotantes */
+  --card-foreground: #101828;
+
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
-  
-  --primary: #0d4598;
+  --popover-foreground: #101828;
+
+  --primary: #1d4ed8;
+  --primary-hover: #1e40af;
   --primary-foreground: #ffffff;
-  
-  /* NIVEL 1 — superficies intermedias */
-  --secondary: #e2e8f0;
-  --secondary-foreground: #1e293b;
-  
-  --muted: #dde5ef;
-  --muted-foreground: #5b6b82;
-  
-  /* Hover */
-  --accent: #d6e0ec;
-  --accent-foreground: #0f172a;
-  
-  --destructive: #dc2626;
+  --primary-soft: #eef3ff;
+  --primary-line: #c7d7fe;
+
+  --secondary: #f2f4f7;
+  --secondary-foreground: #344054;
+
+  --muted: #f2f4f7;
+  --muted-foreground: #5d6b82;
+
+  --accent: #f2f4f7;
+  --accent-foreground: #101828;
+
+  --destructive: #d92d20;
   --destructive-foreground: #ffffff;
-  
-  /* Bordes visibles */
-  --border: #c1ccda;
-  --input: #ffffff;
-  --ring: #0d4598;
-  
-  --success: #059669;
+  --destructive-soft: #fef3f2;
+  --destructive-line: #fecdca;
+
+  --success: #067647;
   --success-foreground: #ffffff;
-  
-  --warning: #d97706;
+  --success-soft: #ecfdf3;
+  --success-line: #abefc6;
+
+  --warning: #b54708;
   --warning-foreground: #ffffff;
-  
-  --info: #0284c7;
+  --warning-soft: #fffaeb;
+  --warning-line: #fedf89;
+
+  --info: #0e7090;
   --info-foreground: #ffffff;
-  
-  --chart-1: #0d4598;
-  --chart-2: #0284c7;
-  --chart-3: #d97706;
-  --chart-4: #dc2626;
-  --chart-5: #7c3aed;
-  
-  --radius: 0.6rem;
-  
-  /* Sidebar separado del fondo */
-  --sidebar: #f8fbff;
-  --sidebar-foreground: #0f172a;
-  --sidebar-primary: #0d4598;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #e2e8f0;
-  --sidebar-accent-foreground: #1e293b;
-  --sidebar-border: #cfd8e5;
-  --sidebar-ring: #0d4598;
+  --info-soft: #ecfdff;
+
+  /* Líneas: border para separar, input para el borde de los campos */
+  --border: #e4e7ec;
+  --input: #d0d5dd;
+  --ring: #1d4ed8;
+
+  --surface-2: #f9fafb;
+
+  --chart-1: #1d4ed8;
+  --chart-2: #0e7090;
+  --chart-3: #b54708;
+  --chart-4: #d92d20;
+  --chart-5: #6941c6;
+
+  --radius: 0.625rem;
+
+  /* Barra lateral: la del ERP y Portafolio Shop */
+  --sidebar: #0c1322;
+  --sidebar-foreground: #a3adbd;
+  --sidebar-primary: #7ea6ff;
+  --sidebar-primary-foreground: #0c1322;
+  --sidebar-accent: rgba(255, 255, 255, 0.08);
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgba(255, 255, 255, 0.07);
+  --sidebar-ring: #7ea6ff;
+
+  --shadow-xs: 0 1px 2px rgba(16, 24, 40, 0.05);
+  --shadow-md: 0 4px 8px -2px rgba(16, 24, 40, 0.08), 0 2px 4px -2px rgba(16, 24, 40, 0.04);
+  --shadow-lg: 0 12px 16px -4px rgba(16, 24, 40, 0.08), 0 4px 6px -2px rgba(16, 24, 40, 0.03);
+  --shadow-xl: 0 20px 24px -4px rgba(16, 24, 40, 0.1), 0 8px 8px -4px rgba(16, 24, 40, 0.04);
 }
 
 .dark {
-  /* FONDO más claro y limpio */
-  --background: #1e293b;
-  --foreground: #f1f5f9;
+  --background: #0a1020;
+  --foreground: #e6eaf2;
 
-  /* CARDS más oscuras para contraste */
-  --card: #0f172a;
-  --card-foreground: #f8fafc;
+  --card: #111a2e;
+  --card-foreground: #e6eaf2;
 
-  /* POPOVER aún más profundo */
-  --popover: #0b1220;
-  --popover-foreground: #f8fafc;
+  --popover: #141e35;
+  --popover-foreground: #e6eaf2;
 
-  --primary: #3b82f6;
+  --primary: #3b6cf6;
+  --primary-hover: #5580f8;
   --primary-foreground: #ffffff;
+  --primary-soft: rgba(59, 108, 246, 0.14);
+  --primary-line: rgba(126, 166, 255, 0.35);
 
-  /* superficies intermedias */
-  --secondary: #162033;
-  --secondary-foreground: #e2e8f0;
+  --secondary: #1a2540;
+  --secondary-foreground: #cbd3e1;
 
-  --muted: #131c2e;
+  --muted: #172036;
   --muted-foreground: #94a3b8;
 
-  /* hover */
-  --accent: #1d2840;
+  --accent: #1c2742;
   --accent-foreground: #f1f5f9;
 
-  --destructive: #ef4444;
+  --destructive: #f04438;
   --destructive-foreground: #ffffff;
+  --destructive-soft: rgba(240, 68, 56, 0.12);
+  --destructive-line: rgba(240, 68, 56, 0.35);
 
-  /* bordes visibles y modernos */
-  --border: #334155;
-  --input: #162033;
-  --ring: #3b82f6;
+  --success: #17b26a;
+  --success-foreground: #ffffff;
+  --success-soft: rgba(23, 178, 106, 0.12);
+  --success-line: rgba(23, 178, 106, 0.35);
 
-  /* sidebar */
-  --sidebar: #162033;
-  --sidebar-foreground: #f1f5f9;
-  --sidebar-primary: #3b82f6;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1d2840;
-  --sidebar-accent-foreground: #f1f5f9;
-  --sidebar-border: #334155;
-  --sidebar-ring: #3b82f6;
+  --warning: #f79009;
+  --warning-foreground: #1a1204;
+  --warning-soft: rgba(247, 144, 9, 0.12);
+  --warning-line: rgba(247, 144, 9, 0.35);
+
+  --info: #22a2c4;
+  --info-foreground: #ffffff;
+  --info-soft: rgba(34, 162, 196, 0.12);
+
+  --border: #22304b;
+  --input: #2c3b5a;
+  --ring: #5580f8;
+
+  --surface-2: #0e1628;
+
+  --sidebar: #070c18;
+  --sidebar-foreground: #a3adbd;
+  --sidebar-primary: #7ea6ff;
+  --sidebar-primary-foreground: #070c18;
+  --sidebar-accent: rgba(255, 255, 255, 0.07);
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgba(255, 255, 255, 0.06);
+  --sidebar-ring: #7ea6ff;
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 4px 8px -2px rgba(0, 0, 0, 0.35), 0 2px 4px -2px rgba(0, 0, 0, 0.2);
+  --shadow-lg: 0 12px 16px -4px rgba(0, 0, 0, 0.4), 0 4px 6px -2px rgba(0, 0, 0, 0.2);
+  --shadow-xl: 0 20px 24px -4px rgba(0, 0, 0, 0.45), 0 8px 8px -4px rgba(0, 0, 0, 0.25);
 }
 
 @theme inline {
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-inter), var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -126,7 +164,10 @@
   --color-popover-foreground: var(--popover-foreground);
 
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-line: var(--primary-line);
 
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
@@ -139,19 +180,27 @@
 
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-destructive-soft: var(--destructive-soft);
+  --color-destructive-line: var(--destructive-line);
+
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-success-soft: var(--success-soft);
+  --color-success-line: var(--success-line);
+
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-warning-soft: var(--warning-soft);
+  --color-warning-line: var(--warning-line);
+
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
+  --color-info-soft: var(--info-soft);
 
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-
-  --color-success: var(--success);
-  --color-success-foreground: var(--success-foreground);
-
-  --color-warning: var(--warning);
-  --color-warning-foreground: var(--warning-foreground);
-
-  --color-info: var(--info);
-  --color-info-foreground: var(--info-foreground);
+  --color-surface-2: var(--surface-2);
 
   --color-chart-1: var(--chart-1);
   --color-chart-2: var(--chart-2);
@@ -163,6 +212,13 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+
+  --shadow-xs: var(--shadow-xs);
+  --shadow-sm: var(--shadow-xs);
+  --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+  --shadow-xl: var(--shadow-xl);
 
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -179,57 +235,96 @@
     @apply border-border outline-ring/50;
   }
 
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground font-sans;
+    font-feature-settings: "cv11", "ss01";
+  }
+
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]) {
+    cursor: pointer;
+  }
+}
+
+/* Cifras alineadas: precios, totales y cantidades */
+@utility cifra {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+/* Tecla de atajo (F2, F4…) */
+@utility tecla {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.25rem;
+  padding: 0 0.3rem;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, currentColor 28%, transparent);
+  border-bottom-width: 2px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+/* Sin barra de desplazamiento visible (filas de filtros) */
+@utility sin-barra {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
   }
 }
 
 /* ============================================
-   SCROLLBAR PERSONALIZADO (oculto por defecto)
+   BARRA DE DESPLAZAMIENTO: fina y discreta
    ============================================ */
-
-/* WebKit (Chrome, Edge, Safari) */
 * {
-  scrollbar-width: thin; /* Firefox: ancho fino */
-  scrollbar-color: transparent transparent; /* Firefox: transparente */
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+
+*:hover {
+  scrollbar-color: color-mix(in srgb, var(--muted-foreground) 40%, transparent) transparent;
 }
 
 *::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
   background: transparent;
 }
 
 *::-webkit-scrollbar-track {
   background: transparent;
-  border-radius: 10px;
 }
 
 *::-webkit-scrollbar-thumb {
   background: transparent;
-  border-radius: 10px;
-  transition: background 0.2s ease;
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 
-/* Mostrar scrollbar cuando el elemento tiene hover o está activo (scrolleando) */
-*:hover::-webkit-scrollbar-thumb,
-*:focus::-webkit-scrollbar-thumb,
-*:active::-webkit-scrollbar-thumb {
-  background: hsl(var(--primary) / 0.35);
+*:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--muted-foreground) 40%, transparent);
 }
 
-*:hover::-webkit-scrollbar-thumb:hover {
-  background: hsl(var(--primary) / 0.6);
+*::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
 }
 
-/* Firefox: mostrar al hacer hover sobre el elemento */
-*:hover {
-  scrollbar-color: hsl(var(--primary) / 0.35) transparent;
-}
-
-/* Ajuste adicional para que se vea mejor en elementos con scroll obligatorio */
-.overflow-auto:hover::-webkit-scrollbar-thumb,
-.overflow-y-auto:hover::-webkit-scrollbar-thumb,
-.overflow-x-auto:hover::-webkit-scrollbar-thumb {
-  background: hsl(var(--primary) / 0.35);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+  }
 }

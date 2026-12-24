@@ -11,5 +11,7 @@ export interface Ubicacion {
   text?: string;
   codigo: string;
   pedido?: Pedido | null;
+  /** Mesas, Barra, Domicilios… Viene de /pos/ubicaciones; el combo de antes no lo trae. */
+  tipo?: { id: number; nombre: string } | null;
   // otras propiedades de ubicación...
 }

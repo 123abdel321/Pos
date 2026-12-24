@@ -1,67 +1,14 @@
 "use client"
 
-import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
-import { useState, useEffect, useMemo } from "react"
-import { imprimir } from "@/lib/imprimir"
-import { aPedido } from "@/lib/pedidos"
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Card, CardContent, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import {
-    Search, Eye, Trash2, Undo2, MapPin, Calendar, DollarSign, Filter, Grid, List, ChevronLeft, ChevronRight, Hash, X, CheckCircle, Clock, Info
-} from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { ArrowLeft, ClipboardList, ExternalLink, FileText, Loader2, MapPin, Printer, Search, Store, Trash2, Undo2, User, X } from "lucide-react"
 import apiClient from "@/app/api/apiClient"
-import type { Order, Permisos } from "@/app/page"
-
-// Interfaces basadas en tu API
-interface ProductoDetalle {
-    id: number
-    id_producto: number
-    descripcion: string
-    cantidad: string
-    costo: string
-    subtotal: string
-    total: string
-}
-
-interface Pedido {
-    id: number
-    id_cliente: number
-    id_bodega: number
-    id_centro_costos: number
-    id_ubicacion: number | null
-    id_vendedor: number | null
-    id_venta: number | null
-    consecutivo: string
-    subtotal: string
-    total_iva: string
-    total_descuento: string
-    total_rete_fuente: string
-    total_cambio: string
-    porcentaje_rete_fuente: string
-    total_factura: string
-    estado: number
-    created_at: string
-    updated_at: string
-    fecha_creacion: string
-    fecha_edicion: string
-    cliente: any
-    bodega: any
-    ubicacion: any
-    detalles: ProductoDetalle[]
-}
-
-interface PedidosResponse {
-    success: boolean
-    draw: number | null
-    iTotalRecords: number
-    iTotalDisplayRecords: number
-    data: Pedido[]
-    perPage: number
-    message: string
-}
+import type { BackendPedido, Order, Permisos } from "@/app/page"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { imprimir } from "@/lib/imprimir"
+import { aPedido, fechaDeHoy, formatoPeso, nombreDePedido } from "@/lib/pedidos"
+import { cn } from "@/lib/utils"
 
 interface OrdersTableViewProps {
     orders: Order[]
@@ -72,563 +19,495 @@ interface OrdersTableViewProps {
     permisos: Permisos
 }
 
-type ViewMode = "table" | "card"
+type Estado = "todos" | "abiertos" | "facturados" | "anulados"
+type Periodo = "hoy" | "ayer" | "7" | "30" | "todo"
 
-// Información de estado (mejorada)
-const getEstadoInfo = (estado: number, idVenta: number | null) => {
-    if (idVenta !== null) {
-        return { label: "Facturado", variant: "default" as const, icon: CheckCircle }
-    }
+interface Resumen { cantidad: number; total: number }
 
-    switch (estado) {
-        case 0: return { label: "Anulado", variant: "destructive" as const, icon: X }
-        case 1: return { label: "Guardado", variant: "secondary" as const, icon: Clock } // Pendiente de facturar
-        case 2: return { label: "Facturado", variant: "default" as const, icon: CheckCircle }
-        default: return { label: "Desconocido", variant: "outline" as const, icon: Info }
-    }
+/** Lo que devuelve /pos/pedidos, con la factura cuando se pide el resumen. */
+type PedidoErp = BackendPedido & { venta?: { id: number; documento_referencia: string | null }[] | null }
+
+interface Fila {
+    order: Order
+    estado: Exclude<Estado, "todos">
+    factura: string | null
+    /** Hecho en esta caja y todavía sin llegar al ERP. */
+    local: boolean
 }
 
+const POR_PAGINA = 20
+
+const ESTADOS: { id: Estado; texto: string }[] = [
+    { id: "todos", texto: "Todos" },
+    { id: "abiertos", texto: "Abiertos" },
+    { id: "facturados", texto: "Facturados" },
+    { id: "anulados", texto: "Anulados" },
+]
+
+const PERIODOS: { id: Periodo; texto: string }[] = [
+    { id: "hoy", texto: "Hoy" },
+    { id: "ayer", texto: "Ayer" },
+    { id: "7", texto: "7 días" },
+    { id: "30", texto: "30 días" },
+    { id: "todo", texto: "Todo" },
+]
+
+const ESTILO_ESTADO: Record<Fila["estado"], { texto: string; clase: string }> = {
+    abiertos: { texto: "Abierto", clase: "bg-warning-soft text-warning border-warning-line" },
+    facturados: { texto: "Facturado", clase: "bg-success-soft text-success border-success-line" },
+    anulados: { texto: "Anulado", clase: "bg-muted text-muted-foreground border-border" },
+}
+
+/** Fecha en Colombia de hace n días, como la espera el ERP. */
+const haceDias = (dias: number) => {
+    const fecha = new Date(`${fechaDeHoy()}T12:00:00`)
+    fecha.setDate(fecha.getDate() - dias)
+    return fecha.toISOString().slice(0, 10)
+}
+
+const rango = (periodo: Periodo): { desde?: string; hasta?: string } => {
+    if (periodo === "hoy") return { desde: fechaDeHoy(), hasta: fechaDeHoy() }
+    if (periodo === "ayer") return { desde: haceDias(1), hasta: haceDias(1) }
+    if (periodo === "7") return { desde: haceDias(6) }
+    if (periodo === "30") return { desde: haceDias(29) }
+    return {}
+}
+
+const estadoDe = (pedido: PedidoErp): Fila["estado"] =>
+    pedido.id_venta || pedido.estado === 2 ? "facturados" : pedido.estado === 0 ? "anulados" : "abiertos"
+
+const hora = (fecha: string) => new Date(fecha).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })
+const dia = (fecha: string) => {
+    const valor = new Date(fecha)
+    const hoy = fechaDeHoy()
+    const delDia = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Bogota" }).format(valor)
+    if (delDia === hoy) return "Hoy"
+    if (delDia === haceDias(1)) return "Ayer"
+    return valor.toLocaleDateString("es-CO", { day: "2-digit", month: "short" })
+}
+
+/**
+ * Pedidos y ventas: buscar cualquiera (número, factura, cliente o mesa), verlo y actuar sobre él.
+ * La búsqueda y los filtros los hace el ERP, así que encuentra también lo que no está en pantalla.
+ */
 export function OrdersTableView({ orders, onSelectOrder, onDeleteOrder, onDevolver, onClose, permisos }: OrdersTableViewProps) {
-    const [pedidos, setPedidos] = useState<Pedido[]>([])
-    const [loading, setLoading] = useState(true)
+    const [buscar, setBuscar] = useState("")
+    const [buscando, setBuscando] = useState("")
+    const [estado, setEstado] = useState<Estado>("todos")
+    const [periodo, setPeriodo] = useState<Periodo>("hoy")
+
+    const [pedidos, setPedidos] = useState<PedidoErp[]>([])
+    const [total, setTotal] = useState(0)
+    const [resumen, setResumen] = useState<Record<Exclude<Estado, "todos">, Resumen> | null>(null)
+    const [cargando, setCargando] = useState(true)
+    const [masCargando, setMasCargando] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const [elegidoId, setElegidoId] = useState<string | null>(null)
+    // En pantallas chicas el detalle reemplaza a la lista
+    const [verDetalle, setVerDetalle] = useState(false)
 
-    // Estados para filtros y paginación
-    const [searchTerm, setSearchTerm] = useState("")
-    const [currentPage, setCurrentPage] = useState(1)
-    const [totalRecords, setTotalRecords] = useState(0)
-    const [perPage, setPerPage] = useState(20)
+    // Escribir no consulta en cada letra
+    useEffect(() => {
+        const espera = setTimeout(() => setBuscando(buscar.trim()), 300)
+        return () => clearTimeout(espera)
+    }, [buscar])
 
-    // Estados para filtros
-    const [filtroEstado, setFiltroEstado] = useState<string>("todos")
-    const [showFiltrosAvanzados, setShowFiltrosAvanzados] = useState(false)
-
-    // Estado para la vista: 'table' (detallada) o 'card' (simplificada)
-    const [viewMode, setViewMode] = useState<ViewMode>("table")
-
-    // Cargar pedidos desde la API
-    const loadPedidos = async (page: number = 1) => {
+    const consulta = useRef(0)
+    const cargar = useCallback(async (desde: number) => {
+        const esta = ++consulta.current
+        desde ? setMasCargando(true) : setCargando(true)
+        setError(null)
         try {
-            setLoading(true)
-            setError(null)
-
-            const start = (page - 1) * perPage
-            const response = await apiClient.get<PedidosResponse>('/pos/pedidos', {
+            const { data } = await apiClient.get("/pos/pedidos", {
                 params: {
-                    draw: page,
-                    start: start
-                }
+                    start: desde,
+                    resumen: 1,
+                    estado: estado === "todos" ? undefined : estado,
+                    buscar: buscando || undefined,
+                    ...rango(periodo),
+                },
             })
-
-            if (response.data.success) {
-                setPedidos(response.data.data)
-                setTotalRecords(response.data.iTotalRecords)
-                setPerPage(response.data.perPage)
-            } else {
-                throw new Error('Error en la respuesta del servidor')
-            }
-        } catch (err) {
-            console.error('Error loading pedidos:', err)
-            setError('Error al cargar los pedidos. Verifique la conexión.')
-            setPedidos([])
+            if (esta !== consulta.current) return
+            setPedidos(actuales => desde ? [...actuales, ...data.data] : data.data)
+            setTotal(data.iTotalRecords)
+            if (data.resumen) setResumen(data.resumen)
+        } catch {
+            if (esta === consulta.current) setError("No se pudieron cargar los pedidos. Revisa la conexión.")
         } finally {
-            setLoading(false)
+            if (esta === consulta.current) {
+                setCargando(false)
+                setMasCargando(false)
+            }
         }
-    }
+    }, [estado, buscando, periodo])
 
-    const setearOrden = (order: Order) => {
-        onSelectOrder(order)
+    useEffect(() => { cargar(0) }, [cargar])
+
+    const filas: Fila[] = useMemo(() => {
+        const delErp = pedidos.map((p): Fila => {
+            const order = aPedido(p)
+            // Lo de esta caja es lo más nuevo para los abiertos (puede tener cambios sin enviar)
+            const local = orders.find(o => o.id_backend === p.id && o.estado === "pendiente")
+            return {
+                order: local && estadoDe(p) === "abiertos" ? local : order,
+                estado: estadoDe(p),
+                factura: p.venta?.[0]?.documento_referencia || null,
+                local: false,
+            }
+        })
+        // Los que esta caja aún no envía no están en el ERP: van arriba si el filtro los incluye
+        const sinEnviar = !buscando && (estado === "todos" || estado === "abiertos") && periodo !== "ayer"
+            ? orders.filter(o => !o.id_backend && o.estado === "pendiente").map((order): Fila => ({ order, estado: "abiertos", factura: null, local: true }))
+            : []
+        return [...sinEnviar, ...delErp]
+    }, [pedidos, orders, buscando, estado, periodo])
+
+    const elegida = filas.find(f => f.order.id === elegidoId) ?? null
+
+    // Al cambiar los filtros, queda elegido el primero
+    useEffect(() => {
+        if (!filas.some(f => f.order.id === elegidoId)) setElegidoId(filas[0]?.order.id ?? null)
+    }, [filas, elegidoId])
+
+    // --- Acciones ---
+    const abrir = (fila: Fila) => {
+        onSelectOrder(fila.order)
         onClose()
     }
+    const imprimirFila = (fila: Fila) => {
+        if (fila.order.id_venta) imprimir("venta", fila.order.id_venta)
+        else if (fila.order.id_backend) imprimir("pedido", fila.order.id_backend)
+    }
+    const eliminar = (fila: Fila) => {
+        onClose()
+        onDeleteOrder(fila.order)
+    }
+    const sePuedeEliminar = (fila: Fila) =>
+        !!fila.order.id_backend && fila.estado === "abiertos" && (permisos.eliminar || !fila.order.productos.length)
 
-    const eliminarOrden = (order: Order) => {
-        if (order && order.id_backend) {
-            onClose()
-            onDeleteOrder(order)
+    /** Lo que hace Enter o el doble clic: abrir el abierto, imprimir el facturado. */
+    const principal = (fila: Fila) => {
+        if (fila.estado === "abiertos") abrir(fila)
+        else if (fila.estado === "facturados") imprimirFila(fila)
+    }
+
+    // Flechas para moverse por la lista y Enter para la acción principal
+    const lista = useRef<HTMLDivElement>(null)
+    const alTeclear = (e: React.KeyboardEvent) => {
+        if (!filas.length || !["ArrowDown", "ArrowUp", "Enter"].includes(e.key)) return
+        if (e.key === "Enter") {
+            if (elegida) { e.preventDefault(); principal(elegida) }
+            return
         }
+        e.preventDefault()
+        const i = Math.max(0, filas.findIndex(f => f.order.id === elegidoId))
+        const siguiente = filas[Math.min(filas.length - 1, Math.max(0, i + (e.key === "ArrowDown" ? 1 : -1)))]
+        setElegidoId(siguiente.order.id)
+        requestAnimationFrame(() => lista.current?.querySelector(`[data-id="${siguiente.order.id}"]`)?.scrollIntoView({ block: "nearest" }))
     }
 
-    // Cargar datos iniciales
-    useEffect(() => {
-        loadPedidos(currentPage)
-    }, [currentPage])
-
-    // Combinar pedidos de API con orders locales
-    const allOrders = useMemo(() => {
-        const apiOrders = pedidos.map(aPedido)
-        const localOrders = orders.filter(order =>
-            !pedidos.some(pedido => order.id_backend === pedido.id)
-        )
-        return [...apiOrders, ...localOrders]
-    }, [pedidos, orders])
-
-    // Filtrar pedidos
-    const filteredOrders = useMemo(() => {
-        return allOrders.filter(order => {
-            // Obtener el pedido de la API para usar el consecutivo y estado nativo
-            const pedidoOriginal = pedidos.find(p => p.id === order.id_backend)
-
-            // Filtro por búsqueda general
-            const matchesSearch = searchTerm === "" ||
-                order.ubicacion_nombre.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                order.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                (pedidoOriginal?.consecutivo && pedidoOriginal.consecutivo.toLowerCase().includes(searchTerm.toLowerCase()))
-
-            // Filtro por estado usando la propiedad simplificada de Order
-            const matchesEstado = filtroEstado === "todos" ||
-                (filtroEstado === "pendiente" && order.estado === "pendiente") ||
-                (filtroEstado === "completado" && order.estado === "completado")
-
-            return matchesSearch && matchesEstado
-        })
-    }, [allOrders, searchTerm, filtroEstado, pedidos]) // Se agregó 'pedidos' a las dependencias para buscar por consecutivo
-
-    const handlePageChange = (page: number) => {
-        setCurrentPage(page)
-    }
-
-    const totalPages = Math.ceil(totalRecords / perPage)
-
-    const imprimirOrden = (order: Order) => {
-        if (order.id_venta) imprimir("venta", order.id_venta)
-        else if (order.id_backend) imprimir("pedido", order.id_backend)
-    };
-
-    // Lo facturado se devuelve con nota crédito, no se elimina
-    const sePuedeEliminar = (order: Order) =>
-        !!order.id_backend && order.estado === "pendiente" && (permisos.eliminar || !order.productos.length)
-
-    // Componente de Fila de Tabla
-    const TableRow = ({ order }: { order: Order }) => {
-        const pedido = pedidos.find(p => p.id === order.id_backend)
-        const estadoInfo = pedido ? getEstadoInfo(pedido.estado, pedido.id_venta) :
-            { label: order.estado === "pendiente" ? "Pendiente" : "Completado", variant: order.estado === "pendiente" ? "secondary" as const : "default" as const, icon: order.estado === "pendiente" ? Clock : CheckCircle }
-        const EstadoIcon = estadoInfo.icon
-
-        return (
-            <div
-                className="grid grid-cols-12 gap-4 p-4 border-b hover:bg-muted/30 transition-colors items-center text-sm"
-            >
-                {/* ID/Consecutivo - col-span-2 (sm:col-span-3) */}
-                <div className="col-span-3">
-                    <div className="font-mono text-sm text-primary flex items-center gap-1">
-                        <Hash className="h-3 w-3" />
-                        {order.id_backend || order.id.slice(-8)}
-                    </div>
-                    <div className="text-xs text-muted-foreground truncate">
-                        {order.id_backend ? `Cons: ${pedido?.consecutivo || 'N/A'}` : 'Local'}
-                    </div>
-                </div>
-
-                {/* Cliente - col-span-3 (sm:col-span-3) */}
-                <div className="col-span-3 flex items-center gap-2">
-                    <MapPin className="h-4 w-4 text-muted-foreground hidden sm:block" />
-                    <span className="font-medium truncate">{order.ubicacion_nombre}</span>
-                </div>
-
-                {/* Total - col-span-2 (sm:col-span-2) */}
-                <div className="col-span-2 font-semibold">
-                    ${order.total.toLocaleString("es-CO")}
-                    <div className="text-xs text-muted-foreground">
-                        Items: {order.productos.reduce((sum, p) => sum + p.cantidad, 0)}
-                    </div>
-                </div>
-
-                {/* Fecha - col-span-2 (sm:col-span-2) */}
-                <div className="col-span-2 text-muted-foreground text-xs">
-                    {new Date(order.fecha).toLocaleDateString()}
-                    <div className="text-xs text-muted-foreground">
-                        {new Date(order.fecha).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}
-                    </div>
-                </div>
-
-                {/* Estado - col-span-1 (sm:col-span-1) */}
-                <div className="col-span-1">
-                    <Badge
-                        variant={estadoInfo.variant}
-                        className={`font-semibold ${estadoInfo.label === 'Facturado' ? 'bg-green-100 text-green-700 hover:bg-green-200' : ''}`}
-                    >
-                        <EstadoIcon className="h-3 w-3 mr-1" />
-                        <span className="hidden lg:inline">{estadoInfo.label}</span>
-                    </Badge>
-                </div>
-
-                {/* Acciones - col-span-1 (sm:col-span-1) */}
-                <div className="col-span-1 flex items-center justify-end gap-2">
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => imprimirOrden(order)}
-                        title="Imprimir Pedido"
-                        className="text-blue-600 hover:bg-blue-100"
-                        disabled={!order.id_backend} // Deshabilitar para órdenes locales
-                    >
-                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                        </svg>
-                    </Button>
-                    <Button
-                        variant="ghost"
-                        size="icon"
-                        onClick={() => setearOrden(order)}
-                        title="Ver Detalle"
-                        className="text-primary hover:bg-primary/10"
-                    >
-                        <Eye className="h-4 w-4" />
-                    </Button>
-                    {order.id_venta && permisos.devolver ? (
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => onDevolver(order.id_venta!)}
-                            title="Devolver productos"
-                        >
-                            <Undo2 className="h-4 w-4" />
-                        </Button>
-                    ) : (
-                        <Button
-                            variant="ghost"
-                            size="icon"
-                            onClick={() => eliminarOrden(order)}
-                            disabled={!sePuedeEliminar(order)}
-                            title="Eliminar Pedido"
-                            className="text-destructive hover:bg-destructive/10"
-                        >
-                            <Trash2 className="h-4 w-4" />
-                        </Button>
-                    )}
-                </div>
-            </div>
-        )
-    }
-
-    // Componente de Tarjeta
-    const CardView = ({ order }: { order: Order }) => {
-        const pedido = pedidos.find(p => p.id === order.id_backend)
-        const estadoInfo = pedido ? getEstadoInfo(pedido.estado, pedido.id_venta) :
-            { label: order.estado === "pendiente" ? "Pendiente" : "Completado", variant: order.estado === "pendiente" ? "secondary" as const : "default" as const, icon: order.estado === "pendiente" ? Clock : CheckCircle }
-        const EstadoIcon = estadoInfo.icon
-
-        return (
-            <Card className="hover:shadow-lg transition-shadow">
-                <CardHeader className="p-4 border-b flex flex-row items-center justify-between">
-                    <CardTitle className="text-base font-semibold flex items-center gap-2">
-                        <Hash className="h-4 w-4 text-primary" />
-                        Pedido #{order.id_backend || order.id.slice(-8)}
-                    </CardTitle>
-                    <Badge
-                        variant={estadoInfo.variant}
-                        className={`font-semibold ${estadoInfo.label === 'Facturado' ? 'bg-green-100 text-green-700 hover:bg-green-200' : ''}`}
-                    >
-                        <EstadoIcon className="h-3 w-3 mr-1" />
-                        {estadoInfo.label}
-                    </Badge>
-                </CardHeader>
-                <CardContent className="p-4 grid gap-2 text-sm">
-                    <div className="flex items-center justify-between">
-                        <span className="text-muted-foreground flex items-center gap-1"><MapPin className="h-4 w-4" /> Cliente:</span>
-                        <span className="font-medium truncate ml-2">{order.ubicacion_nombre}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                        <span className="text-muted-foreground flex items-center gap-1"><DollarSign className="h-4 w-4" /> Total:</span>
-                        <span className="text-lg font-bold text-primary">${order.total.toLocaleString("es-CO")}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                        <span className="text-muted-foreground flex items-center gap-1"><Calendar className="h-4 w-4" /> Fecha:</span>
-                        <span>{new Date(order.fecha).toLocaleDateString()} {new Date(order.fecha).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                        <span className="text-muted-foreground">Productos:</span>
-                        <span>{order.productos.length} items</span>
-                    </div>
-                </CardContent>
-                <CardFooter className="p-4 border-t flex justify-end gap-2">
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => imprimirOrden(order)}
-                        disabled={!order.id_backend}
-                        className="gap-1"
-                    >
-                        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" />
-                        </svg>
-                        Imprimir
-                    </Button>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setearOrden(order)}
-                        className="gap-1"
-                    >
-                        <Eye className="h-4 w-4" />
-                        Ver
-                    </Button>
-                    {order.id_venta && permisos.devolver ? (
-                        <Button variant="outline" size="sm" onClick={() => onDevolver(order.id_venta!)} className="gap-1">
-                            <Undo2 className="h-4 w-4" />
-                            Devolver
-                        </Button>
-                    ) : (
-                        <Button
-                            variant="destructive"
-                            size="sm"
-                            onClick={() => eliminarOrden(order)}
-                            disabled={!sePuedeEliminar(order)}
-                            className="gap-1"
-                        >
-                            <Trash2 className="h-4 w-4" />
-                            Eliminar
-                        </Button>
-                    )}
-                </CardFooter>
-            </Card>
-        )
-    }
+    const cuenta = (id: Estado) => id === "todos"
+        ? resumen && (resumen.abiertos.cantidad + resumen.facturados.cantidad + resumen.anulados.cantidad)
+        : resumen?.[id].cantidad
 
     return (
-        <Dialog open={true} onOpenChange={onClose}>
-            <DialogContent className="w-screen h-screen max-w-none max-h-none rounded-none p-0 flex flex-col">
-
-                <DialogHeader className="p-4 sm:p-6 border-b bg-card flex-shrink-0">
-                    <div className="flex items-center justify-between">
-                        <DialogTitle className="text-xl sm:text-2xl font-bold flex items-center gap-2">
-                            <List className="h-5 w-5 sm:h-6 sm:w-6" />
-                            Gestión de Pedidos
-                        </DialogTitle>
-                        <Button variant="ghost" size="icon" onClick={onClose} title="Cerrar">
-                            <X className="h-5 w-5" />
-                        </Button>
+        <Dialog open onOpenChange={onClose}>
+            <DialogContent
+                onKeyDown={alTeclear}
+                className="flex h-[100dvh] max-h-none w-screen max-w-none flex-col gap-0 overflow-hidden p-0 sm:h-[88vh] sm:w-[96vw] sm:max-w-[1180px] sm:rounded-2xl"
+            >
+                {/* Encabezado */}
+                <div className="flex shrink-0 flex-wrap items-center gap-3 border-b px-4 py-3 sm:px-5">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary"><ClipboardList className="h-5 w-5" /></span>
+                    <div className="min-w-0 flex-1">
+                        <DialogTitle className="text-[16px] font-semibold leading-tight">Pedidos y ventas</DialogTitle>
+                        <DialogDescription className="text-xs">Busca por número, factura, cliente o mesa. ↑ ↓ para moverte, Enter para abrir.</DialogDescription>
                     </div>
-                </DialogHeader>
-
-                <div className="flex-1 overflow-auto p-4 sm:p-6 bg-background">
-                    {/* Barra de herramientas y Filtros */}
-                    <Card className="p-4 mb-6">
-                        <div className="flex flex-col lg:flex-row gap-4 items-start lg:items-center justify-between">
-                            <div className="flex flex-col sm:flex-row gap-3 flex-1 w-full">
-                                {/* Búsqueda */}
-                                <div className="relative flex-1 max-w-lg">
-                                    <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                                    <Input
-                                        placeholder="Buscar cliente, consecutivo o ID..."
-                                        value={searchTerm}
-                                        onChange={(e) => setSearchTerm(e.target.value)}
-                                        className="pl-10"
-                                    />
-                                </div>
-
-                                {/* Filtro por Estado */}
-                                <Select value={filtroEstado} onValueChange={setFiltroEstado}>
-                                    <SelectTrigger className="w-full sm:w-[180px]">
-                                        <SelectValue placeholder="Filtrar por estado" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="todos">Todos</SelectItem>
-                                        <SelectItem value="pendiente">Pendientes</SelectItem>
-                                        <SelectItem value="completado">Completados</SelectItem>
-                                    </SelectContent>
-                                </Select>
-
-                                {/* Botón de Filtros Avanzados */}
-                                <Button
-                                    variant="outline"
-                                    onClick={() => setShowFiltrosAvanzados(!showFiltrosAvanzados)}
-                                    className="gap-2"
-                                >
-                                    <Filter className="h-4 w-4" />
-                                    Filtros ({showFiltrosAvanzados ? 'Ocultar' : 'Mostrar'})
-                                </Button>
-                            </div>
-
-                            {/* Selector de Vista */}
-                            <div className="flex gap-2 w-full lg:w-auto justify-end">
-                                <Button
-                                    variant={viewMode === "table" ? "default" : "outline"}
-                                    size="icon"
-                                    onClick={() => setViewMode("table")}
-                                    title="Vista Detallada (Tabla)"
-                                >
-                                    <List className="h-5 w-5" />
-                                </Button>
-                                <Button
-                                    variant={viewMode === "card" ? "default" : "outline"}
-                                    size="icon"
-                                    onClick={() => setViewMode("card")}
-                                    title="Vista Simplificada (Tarjeta)"
-                                >
-                                    <Grid className="h-5 w-5" />
-                                </Button>
-                            </div>
-                        </div>
-
-                        {/* Filtros avanzados */}
-                        {showFiltrosAvanzados && (
-                            <div className="mt-4 p-4 border rounded-lg bg-secondary/10 grid grid-cols-1 md:grid-cols-3 gap-4">
-                                <div>
-                                    <label className="text-sm font-medium mb-1 block">Fecha desde</label>
-                                    <Input type="date" className="bg-white" />
-                                </div>
-                                <div>
-                                    <label className="text-sm font-medium mb-1 block">Fecha hasta</label>
-                                    <Input type="date" className="bg-white" />
-                                </div>
-                                <div>
-                                    <label className="text-sm font-medium mb-1 block">Cliente</label>
-                                    <Input placeholder="Filtrar por cliente..." className="bg-white" />
-                                </div>
-                            </div>
+                    <div className="relative order-last w-full sm:order-none sm:w-80">
+                        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                        <Input
+                            autoFocus
+                            value={buscar}
+                            onChange={e => setBuscar(e.target.value)}
+                            placeholder="Buscar #125, FE-3421, Juan, Mesa 4…"
+                            className="h-10 rounded-xl pl-9 pr-9 text-[14px]"
+                        />
+                        {buscar && (
+                            <button onClick={() => setBuscar("")} className="absolute right-2 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:text-foreground" title="Limpiar">
+                                <X className="h-4 w-4" />
+                            </button>
                         )}
-                    </Card>
+                    </div>
+                    <button onClick={onClose} title="Cerrar (Esc)" className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
+                        <X className="h-5 w-5" />
+                    </button>
+                </div>
 
-                    {/* Estadísticas */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-                        <Card className="p-4 shadow-sm">
-                            <div className="flex items-center gap-3">
-                                <div className="p-2 bg-blue-100 rounded-full">
-                                    <Calendar className="h-6 w-6 text-blue-600" />
-                                </div>
-                                <div>
-                                    <div className="text-sm text-muted-foreground">Total Pedidos</div>
-                                    <div className="text-xl sm:text-2xl font-bold">{allOrders.length}</div>
-                                </div>
-                            </div>
-                        </Card>
-
-                        <Card className="p-4 shadow-sm">
-                            <div className="flex items-center gap-3">
-                                <div className="p-2 bg-green-100 rounded-full">
-                                    <DollarSign className="h-6 w-6 text-green-600" />
-                                </div>
-                                <div>
-                                    <div className="text-sm text-muted-foreground">Valor Total</div>
-                                    <div className="text-xl sm:text-2xl font-bold">
-                                        ${allOrders.reduce((sum, p) => sum + p.total, 0).toLocaleString("es-CO")}
-                                    </div>
-                                </div>
-                            </div>
-                        </Card>
-
-                        <Card className="p-4 shadow-sm">
-                            <div className="flex items-center gap-3">
-                                <div className="p-2 bg-amber-100 rounded-full">
-                                    <Clock className="h-6 w-6 text-amber-600" />
-                                </div>
-                                <div>
-                                    <div className="text-sm text-muted-foreground">Guardados/Pendientes</div>
-                                    <div className="text-xl sm:text-2xl font-bold">
-                                        {allOrders.filter(p => p.estado === "pendiente").length}
-                                    </div>
-                                </div>
-                            </div>
-                        </Card>
-
-                        <Card className="p-4 shadow-sm">
-                            <div className="flex items-center gap-3">
-                                <div className="p-2 bg-purple-100 rounded-full">
-                                    <CheckCircle className="h-6 w-6 text-purple-600" />
-                                </div>
-                                <div>
-                                    <div className="text-sm text-muted-foreground">Completados/Facturados</div>
-                                    <div className="text-xl sm:text-2xl font-bold">
-                                        {allOrders.filter(p => p.estado === "completado").length}
-                                    </div>
-                                </div>
-                            </div>
-                        </Card>
+                {/* Filtros y resumen */}
+                <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b bg-surface-2 px-4 py-2.5 sm:px-5">
+                    <div role="tablist" className="flex rounded-lg border bg-card p-0.5 shadow-xs">
+                        {ESTADOS.map(e => (
+                            <button
+                                key={e.id}
+                                role="tab"
+                                aria-selected={estado === e.id}
+                                onClick={() => setEstado(e.id)}
+                                className={cn(
+                                    "flex h-8 items-center gap-1.5 rounded-md px-3 text-[12.5px] font-semibold transition-colors",
+                                    estado === e.id ? "bg-primary text-primary-foreground shadow-xs" : "text-muted-foreground hover:text-foreground"
+                                )}
+                            >
+                                {e.texto}
+                                {cuenta(e.id) != null && (
+                                    <span className={cn("cifra text-[11px]", estado === e.id ? "text-white/75" : "text-muted-foreground")}>{cuenta(e.id)}</span>
+                                )}
+                            </button>
+                        ))}
                     </div>
 
-                    {/* Lista de pedidos */}
-                    <Card className="overflow-hidden">
-                        {loading ? (
-                            <div className="p-8 text-center">
-                                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary mx-auto"></div>
-                                <div className="mt-4 text-muted-foreground">Cargando pedidos...</div>
+                    <div className="sin-barra flex gap-1 overflow-x-auto">
+                        {PERIODOS.map(p => (
+                            <button
+                                key={p.id}
+                                onClick={() => setPeriodo(p.id)}
+                                aria-pressed={periodo === p.id}
+                                className={cn(
+                                    "h-8 shrink-0 rounded-full border px-3 text-[12.5px] font-semibold transition-colors",
+                                    periodo === p.id ? "border-primary bg-primary-soft text-primary" : "border-transparent text-muted-foreground hover:bg-card hover:text-foreground"
+                                )}
+                            >
+                                {p.texto}
+                            </button>
+                        ))}
+                    </div>
+
+                    {resumen && (
+                        <div className="cifra ml-auto hidden items-center gap-5 text-[12.5px] md:flex">
+                            <span className="text-muted-foreground">Por cobrar <b className="font-semibold text-warning">{formatoPeso(resumen.abiertos.total)}</b></span>
+                            <span className="text-muted-foreground">Facturado <b className="font-semibold text-success">{formatoPeso(resumen.facturados.total)}</b></span>
+                        </div>
+                    )}
+                </div>
+
+                {/* Lista y detalle */}
+                <div className="flex min-h-0 flex-1">
+                    <div ref={lista} className={cn("min-h-0 min-w-0 flex-1 overflow-y-auto", verDetalle && "hidden lg:block")}>
+                        {error ? (
+                            <div className="flex flex-col items-center px-6 py-16 text-center">
+                                <p className="text-sm font-semibold text-destructive">{error}</p>
+                                <button onClick={() => cargar(0)} className="mt-3 text-sm font-semibold text-primary hover:underline">Intentar de nuevo</button>
                             </div>
-                        ) : error ? (
-                            <div className="p-8 text-center text-destructive">
-                                <div className="mb-2">❌ {error}</div>
-                                <Button onClick={() => loadPedidos(currentPage)} variant="outline">
-                                    Reintentar
-                                </Button>
+                        ) : cargando ? (
+                            <div className="space-y-1 p-3">
+                                {Array.from({ length: 8 }).map((_, i) => <div key={i} className="h-14 animate-pulse rounded-lg bg-muted" />)}
                             </div>
-                        ) : filteredOrders.length === 0 ? (
-                            <div className="p-8 text-center text-muted-foreground">
-                                <div className="mb-2">No se encontraron pedidos</div>
-                                {searchTerm && <div className="text-sm">Intenta con otros términos de búsqueda</div>}
+                        ) : filas.length === 0 ? (
+                            <div className="flex flex-col items-center px-6 py-16 text-center">
+                                <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-muted"><Search className="h-6 w-6 text-muted-foreground" /></span>
+                                <p className="text-sm font-semibold">No hay pedidos {buscando ? `con «${buscando}»` : "en este periodo"}</p>
+                                <p className="mt-1 text-xs text-muted-foreground">Prueba con otro estado o con «Todo» en las fechas.</p>
                             </div>
                         ) : (
                             <>
-                                {/* Contenedor de la vista */}
-                                {viewMode === "table" ? (
-                                    /* VISTA TABLA */
-                                    <>
-                                        {/* Table header (Responsive Grid) */}
-                                        <div className="hidden sm:block bg-muted/50 border-b">
-                                            <div className="grid grid-cols-12 gap-4 p-4 font-medium text-xs sm:text-sm text-muted-foreground">
-                                                <div className="col-span-3">ID / Consecutivo</div>
-                                                <div className="col-span-3">Cliente</div>
-                                                <div className="col-span-2">Total</div>
-                                                <div className="col-span-2">Fecha</div>
-                                                <div className="col-span-1">Estado</div>
-                                                <div className="col-span-1 text-right">Acciones</div>
-                                            </div>
-                                        </div>
-
-                                        {/* Table body */}
-                                        <div className="divide-y divide-border">
-                                            {filteredOrders.map((order) => (
-                                                <TableRow key={order.id} order={order} />
-                                            ))}
-                                        </div>
-                                    </>
-                                ) : (
-                                    /* VISTA TARJETA (Simplificada) */
-                                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 p-4">
-                                        {filteredOrders.map((order) => (
-                                            <CardView key={order.id} order={order} />
-                                        ))}
+                                <div className="sticky top-0 z-10 hidden grid-cols-[88px_1fr_110px_120px] gap-3 border-b bg-card px-5 py-2 text-[11.5px] font-semibold text-muted-foreground sm:grid">
+                                    <span>Pedido</span><span>Ubicación y cliente</span><span>Estado</span><span className="text-right">Total</span>
+                                </div>
+                                <ul>
+                                    {filas.map(fila => {
+                                        const activa = fila.order.id === elegidoId
+                                        const estilo = ESTILO_ESTADO[fila.estado]
+                                        return (
+                                            <li key={fila.order.id} data-id={fila.order.id}>
+                                                <button
+                                                    onClick={() => { setElegidoId(fila.order.id); setVerDetalle(true) }}
+                                                    onDoubleClick={() => principal(fila)}
+                                                    className={cn(
+                                                        "relative grid w-full grid-cols-[1fr_auto] items-center gap-x-3 gap-y-1 border-b px-5 py-2.5 text-left transition-colors sm:grid-cols-[88px_1fr_110px_120px]",
+                                                        activa ? "bg-primary-soft" : "hover:bg-surface-2"
+                                                    )}
+                                                >
+                                                    {activa && <span className="absolute inset-y-0 left-0 w-[3px] bg-primary" />}
+                                                    <span className="hidden sm:block">
+                                                        <span className="block text-[13px] font-bold">{fila.order.id_backend ? `#${fila.order.id_backend}` : "Nuevo"}</span>
+                                                        <span className="cifra block text-[11px] text-muted-foreground">{dia(fila.order.fecha)} · {hora(fila.order.fecha)}</span>
+                                                    </span>
+                                                    <span className="min-w-0">
+                                                        <span className="flex items-center gap-1.5 text-[13.5px] font-semibold">
+                                                            {fila.order.ubicacion ? <MapPin className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <Store className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
+                                                            <span className="truncate">{nombreDePedido(fila.order)}</span>
+                                                            <span className="text-[11.5px] font-medium text-muted-foreground sm:hidden">{fila.order.id_backend ? `#${fila.order.id_backend}` : ""}</span>
+                                                        </span>
+                                                        <span className="block truncate text-[12px] text-muted-foreground">
+                                                            {fila.order.cliente?.nombre_completo || "Consumidor final"}
+                                                            {fila.factura && <> · <span className="font-mono font-semibold text-foreground/80">{fila.factura}</span></>}
+                                                        </span>
+                                                    </span>
+                                                    <span className={cn("hidden w-fit rounded-full border px-2 py-0.5 text-[11.5px] font-semibold sm:inline-block", estilo.clase)}>
+                                                        {fila.local ? "Sin enviar" : estilo.texto}
+                                                    </span>
+                                                    <span className="text-right">
+                                                        <span className={cn("cifra block text-[14px] font-bold", fila.estado === "anulados" && "text-muted-foreground line-through")}>{formatoPeso(fila.order.total)}</span>
+                                                        <span className={cn("text-[11px] font-semibold sm:hidden", estilo.clase.split(" ")[1])}>{estilo.texto}</span>
+                                                    </span>
+                                                </button>
+                                            </li>
+                                        )
+                                    })}
+                                </ul>
+                                {pedidos.length < total && (
+                                    <div className="flex justify-center p-4">
+                                        <button
+                                            onClick={() => cargar(pedidos.length)}
+                                            disabled={masCargando}
+                                            className="flex h-9 items-center gap-2 rounded-lg border bg-card px-4 text-[13px] font-semibold shadow-xs hover:bg-surface-2 disabled:opacity-60"
+                                        >
+                                            {masCargando && <Loader2 className="h-4 w-4 animate-spin" />}
+                                            Ver más ({(total - pedidos.length).toLocaleString("es-CO")})
+                                        </button>
                                     </div>
                                 )}
-
-                                {/* Paginación */}
-                                {/* La paginación debe usar `totalRecords` y `perPage` de la API, no el `filteredOrders.length` */}
-                                <div className="flex flex-col sm:flex-row items-center justify-between px-4 py-3 border-t">
-                                    <div className="text-sm text-muted-foreground mb-2 sm:mb-0">
-                                        Mostrando {pedidos.length} pedidos de {totalRecords}
-                                    </div>
-
-                                    <div className="flex items-center gap-2">
-                                        <Button
-                                            variant="outline"
-                                            size="icon"
-                                            onClick={() => handlePageChange(currentPage - 1)}
-                                            disabled={currentPage === 1}
-                                            title="Página Anterior"
-                                        >
-                                            <ChevronLeft className="h-4 w-4" />
-                                        </Button>
-
-                                        <span className="text-sm font-medium text-foreground px-2 py-1 rounded-md bg-muted">
-                                            {currentPage} de {totalPages}
-                                        </span>
-
-                                        <Button
-                                            variant="outline"
-                                            size="icon"
-                                            onClick={() => handlePageChange(currentPage + 1)}
-                                            disabled={currentPage === totalPages || totalPages === 0}
-                                            title="Página Siguiente"
-                                        >
-                                            <ChevronRight className="h-4 w-4" />
-                                        </Button>
-                                    </div>
-                                </div>
                             </>
                         )}
-                    </Card>
+                    </div>
+
+                    {/* Detalle */}
+                    <aside className={cn("min-h-0 w-full flex-col border-l bg-card lg:flex lg:w-[380px]", verDetalle ? "flex" : "hidden")}>
+                        {elegida ? (
+                            <Detalle
+                                fila={elegida}
+                                permisos={permisos}
+                                sePuedeEliminar={sePuedeEliminar(elegida)}
+                                onVolver={() => setVerDetalle(false)}
+                                onAbrir={() => abrir(elegida)}
+                                onImprimir={() => imprimirFila(elegida)}
+                                onDevolver={() => elegida.order.id_venta && onDevolver(elegida.order.id_venta)}
+                                onEliminar={() => eliminar(elegida)}
+                            />
+                        ) : (
+                            <div className="flex flex-1 items-center justify-center p-8 text-center text-sm text-muted-foreground">Elige un pedido para ver el detalle.</div>
+                        )}
+                    </aside>
                 </div>
             </DialogContent>
         </Dialog>
+    )
+}
+
+function Detalle({ fila, permisos, sePuedeEliminar, onVolver, onAbrir, onImprimir, onDevolver, onEliminar }: {
+    fila: Fila
+    permisos: Permisos
+    sePuedeEliminar: boolean
+    onVolver: () => void
+    onAbrir: () => void
+    onImprimir: () => void
+    onDevolver: () => void
+    onEliminar: () => void
+}) {
+    const { order } = fila
+    const estilo = ESTILO_ESTADO[fila.estado]
+    const unidades = order.productos.reduce((suma, p) => suma + p.cantidad, 0)
+
+    return (
+        <>
+            <div className="border-b px-5 py-4">
+                <button onClick={onVolver} className="mb-3 flex items-center gap-1 text-[12.5px] font-semibold text-muted-foreground hover:text-foreground lg:hidden">
+                    <ArrowLeft className="h-4 w-4" /> Volver a la lista
+                </button>
+                <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                        <h3 className="truncate text-[18px] font-bold leading-tight">{nombreDePedido(order)}</h3>
+                        <p className="mt-0.5 text-[12px] text-muted-foreground">
+                            {order.id_backend ? `Pedido #${order.id_backend}` : "Sin enviar al ERP"} · {dia(order.fecha)} {hora(order.fecha)}
+                        </p>
+                    </div>
+                    <span className={cn("shrink-0 rounded-full border px-2.5 py-0.5 text-[12px] font-semibold", estilo.clase)}>{fila.local ? "Sin enviar" : estilo.texto}</span>
+                </div>
+                <div className="mt-3 space-y-1.5 text-[12.5px]">
+                    <p className="flex items-center gap-2"><User className="h-3.5 w-3.5 text-muted-foreground" /><span className="truncate">{order.cliente?.nombre_completo || "Consumidor final"}</span></p>
+                    {fila.factura && <p className="flex items-center gap-2"><FileText className="h-3.5 w-3.5 text-muted-foreground" /><span className="font-mono font-semibold">{fila.factura}</span></p>}
+                </div>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-5">
+                <p className="pb-1 pt-3 text-[11.5px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    {order.productos.length} {order.productos.length === 1 ? "producto" : "productos"} · {unidades.toLocaleString("es-CO")} und
+                </p>
+                {order.productos.length === 0 ? (
+                    <p className="py-6 text-center text-[13px] text-muted-foreground">Pedido vacío.</p>
+                ) : (
+                    <ul className="divide-y divide-dashed">
+                        {order.productos.map(item => (
+                            <li key={item.consecutivo} className="flex items-start gap-3 py-2 text-[13px]">
+                                <span className="cifra w-8 shrink-0 font-semibold text-muted-foreground">{item.cantidad.toLocaleString("es-CO")}×</span>
+                                <span className="min-w-0 flex-1 leading-snug">
+                                    {item.nombre.replace(/^[^\s-]+\s+-\s+/, "")}
+                                    {item.concepto && <span className="block text-[11.5px] italic text-muted-foreground">“{item.concepto}”</span>}
+                                </span>
+                                <span className="cifra shrink-0 font-semibold">{formatoPeso(item.total)}</span>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+
+            <div className="border-t bg-surface-2 px-5 py-4">
+                <dl className="cifra space-y-1 text-[13px]">
+                    <div className="flex justify-between text-muted-foreground"><dt>Subtotal</dt><dd className="text-foreground">{formatoPeso(order.subtotal)}</dd></div>
+                    {order.iva > 0 && <div className="flex justify-between text-muted-foreground"><dt>IVA</dt><dd className="text-foreground">{formatoPeso(order.iva)}</dd></div>}
+                    {order.retencion > 0 && <div className="flex justify-between text-muted-foreground"><dt>Retención</dt><dd className="text-foreground">−{formatoPeso(order.retencion)}</dd></div>}
+                </dl>
+                <div className="mt-2 flex items-end justify-between border-t border-dashed pt-2">
+                    <span className="text-[13px] font-semibold text-muted-foreground">Total</span>
+                    <span className={cn("cifra text-[24px] font-bold leading-none", fila.estado === "anulados" && "text-muted-foreground line-through")}>{formatoPeso(order.total)}</span>
+                </div>
+
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                    {fila.estado === "abiertos" && (
+                        <button onClick={onAbrir} className="col-span-2 flex h-11 items-center justify-center gap-2 rounded-xl bg-primary text-[14px] font-bold text-primary-foreground shadow-xs hover:bg-primary/90">
+                            <ExternalLink className="h-4 w-4" /> Abrir en la caja
+                            <kbd className="tecla border-white/40 text-white">Enter</kbd>
+                        </button>
+                    )}
+                    {(order.id_backend || order.id_venta) && fila.estado !== "anulados" && (
+                        <Accion onClick={onImprimir} ancho={fila.estado === "facturados" && !(permisos.devolver && order.id_venta)}>
+                            <Printer className="h-4 w-4" /> {order.id_venta ? "Imprimir factura" : "Imprimir pedido"}
+                        </Accion>
+                    )}
+                    {fila.estado === "facturados" && permisos.devolver && order.id_venta && (
+                        <Accion onClick={onDevolver}><Undo2 className="h-4 w-4" /> Devolución</Accion>
+                    )}
+                    {fila.estado === "abiertos" && order.id_backend && (
+                        <Accion onClick={onEliminar} peligro disabled={!sePuedeEliminar} titulo={sePuedeEliminar ? "Anular el pedido" : "No tienes permiso para eliminar pedidos con productos"}>
+                            <Trash2 className="h-4 w-4" /> Eliminar
+                        </Accion>
+                    )}
+                </div>
+                {fila.estado === "anulados" && <p className="mt-3 text-center text-[12px] text-muted-foreground">Este pedido se anuló y no se cobró.</p>}
+            </div>
+        </>
+    )
+}
+
+function Accion({ onClick, peligro, disabled, ancho, titulo, children }: {
+    onClick: () => void
+    peligro?: boolean
+    disabled?: boolean
+    ancho?: boolean
+    titulo?: string
+    children: React.ReactNode
+}) {
+    return (
+        <button
+            onClick={onClick}
+            disabled={disabled}
+            title={titulo}
+            className={cn(
+                "flex h-10 items-center justify-center gap-2 rounded-xl border bg-card text-[13px] font-semibold shadow-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                peligro ? "text-destructive hover:border-destructive-line hover:bg-destructive-soft" : "hover:bg-surface-2",
+                ancho && "col-span-2"
+            )}
+        >
+            {children}
+        </button>
     )
 }

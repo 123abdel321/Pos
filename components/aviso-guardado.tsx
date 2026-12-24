@@ -20,24 +20,24 @@ export function AvisoGuardado({ estado, orders, onReintentar, onVerPedido }: Avi
 		: "Un pedido"
 
 	return (
-		<div className="border-b border-border text-xs sm:text-sm" role="status">
+		<div className="text-xs sm:text-[13px]" role="status">
 			{sinConexion && (
-				<div className="flex items-center gap-2 px-4 py-1.5 bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-100">
+				<div className="flex items-center gap-2.5 border-b border-warning-line bg-warning-soft px-4 py-2 font-medium text-warning sm:px-5">
 					<CloudOff className="h-4 w-4 shrink-0" />
 					<span className="flex-1">
 						<b>Sin conexión con el servidor.</b>{" "}
 						{porEnviar === 1 ? "1 pedido está guardado solo en este equipo y se enviará solo" : `${porEnviar} pedidos están guardados solo en este equipo y se enviarán solos`} cuando vuelva. Mientras tanto no se puede cobrar.
 					</span>
-					<button onClick={onReintentar} className="font-semibold underline underline-offset-2">Reintentar</button>
+					<button onClick={onReintentar} className="shrink-0 rounded-md border border-current/30 px-2 py-0.5 font-semibold transition-colors hover:bg-card">Reintentar</button>
 				</div>
 			)}
 			{rechazados.map(({ id, motivo }) => {
 				const order = orders.find(o => o.id === id)
 				return (
-					<div key={id} className="flex items-center gap-2 px-4 py-1.5 bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100">
+					<div key={id} className="flex items-center gap-2.5 border-b border-destructive-line bg-destructive-soft px-4 py-2 font-medium text-destructive sm:px-5">
 						<AlertTriangle className="h-4 w-4 shrink-0" />
 						<span className="flex-1"><b>{nombre(order)} no se guardó:</b> {motivo}</span>
-						{order && <button onClick={() => onVerPedido(order)} className="font-semibold underline underline-offset-2">Ver pedido</button>}
+						{order && <button onClick={() => onVerPedido(order)} className="shrink-0 rounded-md border border-current/30 px-2 py-0.5 font-semibold transition-colors hover:bg-card">Ver pedido</button>}
 					</div>
 				)
 			})}

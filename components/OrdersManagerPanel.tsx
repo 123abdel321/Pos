@@ -1,21 +1,20 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { memo, useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-import { Separator } from "@/components/ui/separator"
-import { Badge } from "@/components/ui/badge"
-import { 
-	ChevronLeft, 
-	ChevronRight, 
-	ShoppingCart, 
-	User, 
+import {
+	PanelLeftClose,
+	PanelLeftOpen,
+	Receipt,
+	User,
 	Clock,
-	ListOrdered,
-    Plus,
+	Plus,
 	MapPin,
+	Store,
 } from "lucide-react"
 import type { Order } from "@/app/page"
+import { cn } from "@/lib/utils"
+import { nombreDePedido } from "@/lib/pedidos"
 
 interface OrdersManagerPanelProps {
 	orders: Order[]
@@ -26,7 +25,20 @@ interface OrdersManagerPanelProps {
 	disableCollapse?: boolean
 }
 
-export function OrdersManagerPanel({
+const formatPrice = (price: number) =>
+	new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(price)
+
+/** Hace cuánto se abrió: así se ve qué mesa lleva más tiempo esperando. */
+const haceCuanto = (fecha: string) => {
+	const minutos = Math.max(0, Math.round((Date.now() - new Date(fecha).getTime()) / 60000))
+	if (minutos < 1) return "ahora"
+	if (minutos < 60) return `${minutos} min`
+	const horas = Math.floor(minutos / 60)
+	if (horas < 24) return `${horas} h ${minutos % 60 ? `${minutos % 60} min` : ""}`.trim()
+	return new Date(fecha).toLocaleDateString("es-CO", { day: "2-digit", month: "short" })
+}
+
+function PanelDePedidosAbiertos({
 	orders,
 	currentOrder,
 	onSelectOrder,
@@ -34,205 +46,177 @@ export function OrdersManagerPanel({
 	loadingOrderId,
 	disableCollapse = false,
 }: OrdersManagerPanelProps) {
-	// Estado local: si disableCollapse es true, forzamos true y el usuario no puede colapsar
 	const [isExpanded, setIsExpanded] = useState(!disableCollapse);
 
-	// Si disableCollapse cambia (ej. por resize), forzamos expansión
 	useEffect(() => {
-		if (disableCollapse) {
-			setIsExpanded(true);
-		}
+		if (disableCollapse) setIsExpanded(true);
 	}, [disableCollapse]);
 
-	const formatPrice = (price: number) => {
-		return new Intl.NumberFormat("es-CO", {
-			style: "currency",
-			currency: "COP",
-			minimumFractionDigits: 0,
-		}).format(price)
-	}
+	// Vuelve a pintar el "hace cuánto" cada minuto
+	const [, setTic] = useState(0)
+	useEffect(() => {
+		const intervalo = setInterval(() => setTic(t => t + 1), 60000)
+		return () => clearInterval(intervalo)
+	}, [])
 
-	const formatDateTime = (dateString: string) => {
-		return new Date(dateString).toLocaleString("es-CO", {
-			day: "2-digit",
-			month: "2-digit",
-			hour: "2-digit",
-			minute: "2-digit",
-		})
-	}
-	
 	const activeOrders = orders.filter(o => o.estado === 'pendiente')
+	const totalAbierto = activeOrders.reduce((suma, o) => suma + o.total, 0)
 
-	const renderOrderItem = (order: Order) => {
-		const isCurrent = currentOrder?.id === order.id
-		const isLoading = loadingOrderId === order.id
-		
-		if (!isExpanded) {
-			// Vista colapsada (solo para escritorio cuando se colapsa manualmente)
-			return (
-				<Button
-					key={order.id}
-					variant={isCurrent ? "default" : "outline"}
-					size="icon"
-					onClick={() => !isLoading && onSelectOrder(order)}
-					disabled={isLoading}
-					className={`w-10 h-10 mb-2 relative ${isCurrent ? 'bg-primary hover:bg-primary/90' : 'hover:bg-accent'} ${isLoading ? 'opacity-50 cursor-not-allowed' : ''}`}
-				>
-					{isLoading ? (
-						<div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
-					) : (
-						<ListOrdered className="h-4 w-4" />
-					)}
-					{order.id_backend && (
-						<Badge 
-							className={`absolute -top-1 -right-1 h-3 min-w-3 p-0 text-[8px] font-bold justify-center ${isCurrent ? 'bg-yellow-400 text-black' : 'bg-primary-foreground text-primary'}`}
-						>
-							{order.id_backend}
-						</Badge>
-					)}
-				</Button>
-			)
-		}
+	const nombre = (order: Order) =>
+		nombreDePedido(order)
 
-		// Vista expandida
+	// --- Colapsado: solo fichas ---
+	if (!isExpanded) {
 		return (
-			<Card
-				key={order.id}
-				onClick={() => !isLoading && onSelectOrder(order)}
-				className={`
-					p-3 cursor-pointer transition-all mb-2 relative
-					${isCurrent 
-						? "border-2 border-primary bg-primary/5 shadow-md" 
-						: "hover:bg-accent/50 border border-transparent"
-					}
-					${isLoading ? 'opacity-50 cursor-wait pointer-events-none' : ''}
-				`}
-			>
-				{isLoading && (
-					<div className="absolute inset-0 bg-background/50 flex items-center justify-center rounded-md">
-						<div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-					</div>
-				)}
-				
-				<div className="flex items-start justify-between">
-					<div className="flex items-center gap-2">
-						{isLoading ? (
-							<div className="h-4 w-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-						) : (
-							<ListOrdered className={`h-4 w-4 ${isCurrent ? 'text-primary' : 'text-muted-foreground'}`} />
-						)}
-						<div className="space-y-0.5">
-							{order.id_backend ? (
-								<Badge className="text-[10px] px-1.5 py-0 h-4 bg-yellow-400 text-black hover:bg-yellow-500 font-bold">
-									PEDIDO #{order.id_backend}
-								</Badge>
-							) : (
-								<Badge variant="secondary" className="text-[10px] px-1.5 py-0 h-4 font-mono tracking-wider">
-									TEMP: {order.id.replace('order-', '').slice(-6)}
-								</Badge>
-							)}
-							<div className="text-[10px] text-muted-foreground flex items-center gap-1">
-								<Clock className="h-2.5 w-2.5" />
-								<span>{formatDateTime(order.fecha)}</span>
-							</div>
-						</div>
-					</div>
-					<div className="text-right flex flex-col items-end">
-						<div className="text-sm font-extrabold leading-none text-foreground">
-							{formatPrice(order.total)}
-						</div>
-						<div className="text-[10px] text-muted-foreground leading-none mt-0.5">
-							{order.productos.length} items
-						</div>
-					</div>
+			<aside className="flex h-full w-[68px] shrink-0 flex-col items-center gap-2 border-r bg-card py-3">
+				<Button variant="ghost" size="icon-sm" onClick={() => setIsExpanded(true)} title="Mostrar pedidos abiertos">
+					<PanelLeftOpen />
+				</Button>
+				<Button size="icon" onClick={onNewOrder} title="Pedido nuevo (F8)" className="rounded-xl">
+					<Plus />
+				</Button>
+				<div className="h-px w-8 bg-border" />
+				<div className="flex min-h-0 flex-1 flex-col items-center gap-1.5 overflow-y-auto px-1">
+					{activeOrders.map(order => {
+						const actual = currentOrder?.id === order.id
+						const cargando = loadingOrderId === order.id
+						return (
+							<button
+								key={order.id}
+								onClick={() => !cargando && onSelectOrder(order)}
+								title={`${nombre(order)} · ${formatPrice(order.total)}`}
+								className={cn(
+									"relative flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-xl border text-[10px] font-bold transition-colors",
+									actual ? "border-primary bg-primary text-primary-foreground shadow-md" : "border-border bg-surface-2 text-foreground hover:border-primary-line hover:bg-primary-soft"
+								)}
+							>
+								{cargando ? (
+									<span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+								) : (
+									<>
+										{order.ubicacion ? <MapPin className="h-3.5 w-3.5 opacity-70" /> : <Receipt className="h-3.5 w-3.5 opacity-70" />}
+										<span className="mt-0.5 max-w-[44px] truncate">{order.id_backend ? `#${order.id_backend}` : "Nuevo"}</span>
+									</>
+								)}
+							</button>
+						)
+					})}
 				</div>
-
-				<Separator className="my-2" />
-
-				<div className="space-y-1">
-					{order.cliente && (
-						<div className="flex items-center text-[11px] text-foreground/80 gap-1">
-							<User className="h-3 w-3 flex-shrink-0 text-muted-foreground" />
-							<span className="truncate font-medium" title={`${order.cliente.numero_documento} - ${order.cliente.nombre_completo}`}>
-								{order.cliente.nombre_completo} 
-							</span>
-							<span className="text-muted-foreground text-[10px] flex-shrink-0">
-								({order.cliente.numero_documento})
-							</span>
-						</div>
-					)}
-					{order.ubicacion && (
-						<div className="flex items-center text-[11px] text-foreground/80 gap-1">
-							<MapPin className="h-3 w-3 flex-shrink-0 text-muted-foreground" />
-							<span className="truncate" title={`${order.ubicacion.codigo} - ${order.ubicacion.nombre}`}>
-								{order.ubicacion.codigo} - {order.ubicacion.nombre}
-							</span>
-						</div>
-					)}
-				</div>
-			</Card>
+			</aside>
 		)
 	}
 
-	// Determinar el ancho: si disableCollapse es true, usamos "w-full", sino el comportamiento normal
-	const widthClass = disableCollapse 
-		? "w-full" 
-		: (isExpanded ? "w-64" : "w-16");
-
 	return (
-		<div
-			className={`
-				h-full flex flex-col transition-all duration-300 ease-in-out flex-shrink-0
-				${widthClass}
-				border-r border-border bg-background/95 backdrop-blur-sm 
-			`}
+		<aside
+			className={cn(
+				"flex h-full shrink-0 flex-col bg-card",
+				disableCollapse ? "w-full" : "w-[280px] border-r"
+			)}
 		>
-			{/* Header */}
-			<div className="flex justify-between items-center p-2 border-b border-border">
-				{isExpanded && (
-					<h2 className="text-sm font-semibold text-foreground flex items-center gap-2">
-						<ListOrdered className="h-4 w-4 text-primary" />
-						Pedidos Activos ({activeOrders.length})
+			{/* Encabezado */}
+			<div className="flex items-center gap-2 px-4 pb-3 pt-4">
+				<div className="min-w-0 flex-1">
+					<h2 className="flex items-center gap-2 text-[15px] font-semibold tracking-[-0.01em]">
+						Pedidos abiertos
+						<span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-primary-soft px-1.5 text-[11px] font-bold text-primary">
+							{activeOrders.length}
+						</span>
 					</h2>
-				)}
-				{/* Mostrar botón de colapso SOLO si no está deshabilitado */}
+					<p className="cifra mt-0.5 text-xs text-muted-foreground">
+						{activeOrders.length ? <>Por cobrar <b className="font-semibold text-foreground">{formatPrice(totalAbierto)}</b></> : "Nada por cobrar"}
+					</p>
+				</div>
 				{!disableCollapse && (
-					<Button
-						variant="ghost"
-						size="icon"
-						onClick={() => setIsExpanded(!isExpanded)}
-						className="h-7 w-7 p-0 ml-auto"
-						aria-label={isExpanded ? "Colapsar pedidos" : "Expandir pedidos"}
-					>
-						{isExpanded ? <ChevronLeft className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+					<Button variant="ghost" size="icon-sm" onClick={() => setIsExpanded(false)} title="Ocultar pedidos abiertos">
+						<PanelLeftClose />
 					</Button>
 				)}
 			</div>
-			
-			{/* Botón Nuevo Pedido */}
-			<div className={`p-2 ${!isExpanded && 'flex justify-center'}`}>
-				<Button 
-					onClick={onNewOrder} 
-					variant="default" 
-					className={`gap-1 ${isExpanded ? 'w-full' : 'w-10 h-10 p-0'}`}
-					title={isExpanded ? '' : 'Nuevo Pedido'}
-				>
-					<Plus className="h-4 w-4" />
-					{isExpanded && 'Nuevo Pedido'}
+
+			<div className="px-3 pb-3">
+				<Button onClick={onNewOrder} className="w-full justify-between">
+					<span className="flex items-center gap-2"><Plus /> Pedido nuevo</span>
+					<kbd className="tecla border-white/40 text-white">F8</kbd>
 				</Button>
 			</div>
 
-			{/* Lista de pedidos */}
-			<div className={`flex-1 overflow-y-auto p-2 ${!isExpanded && 'flex flex-col items-center'}`}>
-				{activeOrders.length === 0 && isExpanded && !disableCollapse ? (
-					<div className="text-center p-4">
-						<ShoppingCart className="h-8 w-8 text-muted-foreground mx-auto mb-2" />
-						<p className="text-xs text-muted-foreground">No hay pedidos pendientes.</p>
+			<div className="h-px bg-border" />
+
+			{/* Lista */}
+			<div className="min-h-0 flex-1 space-y-2 overflow-y-auto p-3">
+				{activeOrders.length === 0 ? (
+					<div className="flex flex-col items-center px-4 py-10 text-center">
+						<div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-muted">
+							<Store className="h-6 w-6 text-muted-foreground" />
+						</div>
+						<p className="text-sm font-semibold">Sin pedidos abiertos</p>
+						<p className="mt-1 text-xs text-muted-foreground">Los pedidos que dejes sin cobrar quedan aquí, también los de otras cajas.</p>
 					</div>
 				) : (
-					activeOrders.map(renderOrderItem)
+					activeOrders.map(order => {
+						const actual = currentOrder?.id === order.id
+						const cargando = loadingOrderId === order.id
+						const unidades = order.productos.reduce((suma, p) => suma + p.cantidad, 0)
+
+						return (
+							<button
+								key={order.id}
+								onClick={() => !cargando && onSelectOrder(order)}
+								disabled={cargando}
+								className={cn(
+									"group relative block w-full overflow-hidden rounded-xl border p-3 text-left transition-all",
+									actual
+										? "border-primary bg-primary-soft shadow-[0_0_0_3px_color-mix(in_srgb,var(--primary)_14%,transparent)]"
+										: "border-border bg-card hover:border-primary-line hover:shadow-md",
+									cargando && "cursor-wait opacity-60"
+								)}
+							>
+								{actual && <span className="absolute inset-y-0 left-0 w-1 bg-primary" />}
+
+								<div className="flex items-start justify-between gap-2">
+									<div className="flex min-w-0 items-center gap-2.5">
+										<span className={cn(
+											"flex h-9 w-9 shrink-0 items-center justify-center rounded-lg",
+											actual ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground group-hover:text-primary"
+										)}>
+											{cargando
+												? <span className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+												: order.ubicacion ? <MapPin className="h-4 w-4" /> : <Receipt className="h-4 w-4" />}
+										</span>
+										<div className="min-w-0">
+											<p className="truncate text-[13.5px] font-semibold leading-tight">{nombre(order)}</p>
+											<p className="mt-0.5 flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+												{order.id_backend
+													? <span className="font-semibold text-foreground/80">#{order.id_backend}</span>
+													: <span className="rounded bg-warning-soft px-1 font-semibold text-warning">Sin enviar</span>}
+												<span>·</span>
+												<Clock className="h-3 w-3" />
+												{haceCuanto(order.fecha)}
+											</p>
+										</div>
+									</div>
+									<div className="shrink-0 text-right">
+										<p className="cifra text-[14px] font-bold leading-tight">{formatPrice(order.total)}</p>
+										<p className="mt-0.5 text-[11px] text-muted-foreground">{unidades} {unidades === 1 ? "unidad" : "unidades"}</p>
+									</div>
+								</div>
+
+								{order.cliente && (
+									<div className="mt-2.5 flex items-center gap-1.5 border-t border-dashed pt-2 text-[11.5px] text-muted-foreground">
+										<User className="h-3 w-3 shrink-0" />
+										<span className="truncate" title={`${order.cliente.numero_documento ?? ""} - ${order.cliente.nombre_completo}`}>
+											{order.cliente.nombre_completo}
+										</span>
+									</div>
+								)}
+							</button>
+						)
+					})
 				)}
 			</div>
-		</div>
+		</aside>
 	)
 }
+
+/** Solo se vuelve a dibujar cuando cambian sus datos, no con cada cambio de la pantalla. */
+export const OrdersManagerPanel = memo(PanelDePedidosAbiertos)

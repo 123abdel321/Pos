@@ -6,10 +6,21 @@ import { AuthProvider } from '@/contexts/AuthContext';
 import { Analytics } from "@vercel/analytics/next";
 import { GeistMono } from "geist/font/mono";
 import { GeistSans } from "geist/font/sans";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { Inter } from "next/font/google";
 import type React from "react";
 import { Suspense } from "react";
 import "./globals.css";
+
+// La misma letra del panel de Portafolio Shop
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
+
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f5f6f8" },
+    { media: "(prefers-color-scheme: dark)", color: "#0a1020" },
+  ],
+};
 
 // ----------------------------------------------------------------------
 // CONFIGURACIÓN DE METADATOS Y SEO PROFESIONAL (Next.js App Router)
@@ -287,16 +298,16 @@ export default function RootLayout({
         <meta property="linkedin:description" content="Solución POS integrada con facturación electrónica DIAN y control de inventario en tiempo real" />
         <meta property="linkedin:image" content="https://pos.portafolioerp.com/img/og-facebook-pos.jpg" />
       </head>
-      <body className={`font-sans ${GeistSans.variable} ${GeistMono.variable}`}>
+      <body className={`font-sans ${inter.variable} ${GeistSans.variable} ${GeistMono.variable}`}>
         <Suspense fallback={
           <div className="min-h-screen flex items-center justify-center bg-background">
-            <div className="text-center">
-              <div className="animate-spin rounded-full h-16 w-16 border-b-2 border-primary mx-auto mb-4"></div>
-              <p className="text-lg text-muted-foreground">Cargando POS Portafolio ERP...</p>
+            <div className="flex flex-col items-center gap-4">
+              <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-primary/20 border-t-primary" />
+              <p className="text-sm font-medium text-muted-foreground">Cargando el punto de venta…</p>
             </div>
           </div>
         }>
-          <ThemeProvider defaultTheme="dark" storageKey="pos-theme">
+          <ThemeProvider defaultTheme="light" storageKey="pos-theme">
             <AuthProvider>
               <TokenValidator />
               <ConfirmationProvider>

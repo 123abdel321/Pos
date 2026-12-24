@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
-import { X } from "lucide-react"
+import { Check, Lock, X } from "lucide-react"
 import type { OrderItem, Permisos } from "@/app/page"
 
 interface ProductEditModalProps {
@@ -150,49 +150,44 @@ export function ProductEditModal({ ivaIncluido, permisos, product, isOpen, onClo
 
     if (!isOpen) return null
 
+    const campo = "mt-1.5 h-10"
+
     return (
-        <div className="fixed inset-0 z-50 flex">
-            {/* Overlay */}
-            <div className="absolute inset-0 bg-black/50" onClick={onClose} />
+        <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-labelledby="editar-linea-titulo">
+            <div className="absolute inset-0 bg-[#0c1322]/45 backdrop-blur-[2px] animate-in fade-in duration-150" onClick={onClose} />
 
-            {/* Modal */}
-            <div className="relative ml-auto w-96 h-full bg-background border-l border-border shadow-xl">
-                <div className="flex flex-col h-full">
-                    {/* Header */}
-                    <div className="flex items-center justify-between p-4 border-b border-border">
-                        <h2 className="text-lg font-semibold text-foreground">
-                            {product.consecutivo.toString().padStart(2, "0")} - {product.nombre}
-                        </h2>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={onClose}
-                            className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
-                        >
-                            <X className="h-4 w-4" />
-                        </Button>
+            <div className="relative ml-auto flex h-full w-full max-w-[420px] flex-col border-l bg-card shadow-xl animate-in slide-in-from-right duration-200">
+                {/* Encabezado */}
+                <div className="flex items-start gap-3 border-b px-5 py-4">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-sm font-bold text-primary">
+                        {product.consecutivo.toString().padStart(2, "0")}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                        <p className="text-xs font-medium text-muted-foreground">Editar línea</p>
+                        <h2 id="editar-linea-titulo" className="text-[15px] font-semibold leading-snug">{product.nombre}</h2>
                     </div>
+                    <Button variant="ghost" size="icon-sm" onClick={onClose} title="Cerrar">
+                        <X />
+                    </Button>
+                </div>
 
-                    {/* Form */}
-                    <div className="flex-1 overflow-auto p-4 space-y-4">
+                {/* Formulario */}
+                <div className="flex-1 space-y-4 overflow-auto px-5 py-5">
+                    <div className="grid grid-cols-2 gap-3">
                         <div>
-                            <Label htmlFor="cantidad" className="text-sm font-medium">
-                                Cantidad
-                            </Label>
+                            <Label htmlFor="cantidad" className="text-[13px] font-medium text-secondary-foreground">Cantidad</Label>
                             <Input
                                 id="cantidad"
                                 type="number"
                                 min="1"
                                 value={formData.cantidad}
                                 onChange={(e) => handleInputChange("cantidad", e.target.value)}
-                                className="mt-1"
+                                className={`${campo} cifra font-semibold`}
+                                autoFocus
                             />
                         </div>
-
                         <div>
-                            <Label htmlFor="precio" className="text-sm font-medium">
-                                Precio
-                            </Label>
+                            <Label htmlFor="precio" className="text-[13px] font-medium text-secondary-foreground">Precio unitario</Label>
                             <Input
                                 id="precio"
                                 type="number"
@@ -202,16 +197,19 @@ export function ProductEditModal({ ivaIncluido, permisos, product, isOpen, onClo
                                 onChange={(e) => handleInputChange("costo", e.target.value)}
                                 disabled={!permisos.precio && product.costo > 0}
                                 title={permisos.precio ? undefined : "No tienes permiso para cambiar precios"}
-                                className="mt-1"
+                                className={`${campo} cifra font-semibold`}
                             />
                         </div>
+                    </div>
+                    {!permisos.precio && product.costo > 0 && (
+                        <p className="-mt-2 flex items-center gap-1.5 text-xs text-muted-foreground"><Lock className="h-3 w-3" /> Tu usuario no puede cambiar precios.</p>
+                    )}
 
-                        {
-                            product.id_cuenta_venta_descuento ? (<>
+                    {product.id_cuenta_venta_descuento ? (
+                        <div>
+                            <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                    <Label htmlFor="descuento-porcentaje" className="text-sm font-medium">
-                                        % Dscto
-                                    </Label>
+                                    <Label htmlFor="descuento-porcentaje" className="text-[13px] font-medium text-secondary-foreground">Descuento %</Label>
                                     <Input
                                         id="descuento-porcentaje"
                                         type="number"
@@ -222,13 +220,11 @@ export function ProductEditModal({ ivaIncluido, permisos, product, isOpen, onClo
                                         onChange={(e) => handleInputChange("descuento_porcentaje", e.target.value)}
                                         disabled={!permisos.descuento}
                                         title={permisos.descuento ? undefined : "No tienes permiso para dar descuentos"}
-                                        className="mt-1"
+                                        className={`${campo} cifra`}
                                     />
                                 </div>
                                 <div>
-                                    <Label htmlFor="descuento-valor" className="text-sm font-medium">
-                                        Dscto
-                                    </Label>
+                                    <Label htmlFor="descuento-valor" className="text-[13px] font-medium text-secondary-foreground">Descuento $</Label>
                                     <Input
                                         id="descuento-valor"
                                         type="number"
@@ -238,41 +234,44 @@ export function ProductEditModal({ ivaIncluido, permisos, product, isOpen, onClo
                                         onChange={(e) => handleInputChange("descuento_valor", e.target.value)}
                                         disabled={!permisos.descuento}
                                         title={permisos.descuento ? undefined : "No tienes permiso para dar descuentos"}
-                                        className="mt-1"
+                                        className={`${campo} cifra`}
                                     />
                                 </div>
-                            </>) : null
-                        }
-
-                        <div>
-                            <Label className="text-sm font-medium">Iva</Label>
-                            <div className="mt-1 flex items-center justify-between p-3 bg-muted rounded-md">
-                                <span className="text-sm font-medium">{product.iva_porcentaje}%</span>
-                                <span className="text-sm font-semibold">{formatPrice(calculatedValues.iva_valor)}</span>
                             </div>
+                            {!permisos.descuento && (
+                                <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground"><Lock className="h-3 w-3" /> Tu usuario no puede dar descuentos.</p>
+                            )}
                         </div>
+                    ) : null}
 
-                        <div>
-                            <Label htmlFor="observacion" className="text-sm font-medium">
-                                Observación
-                            </Label>
-                            <Textarea
-                                id="observacion"
-                                value={formData.concepto}
-                                onChange={(e) => handleInputChange("concepto", e.target.value)}
-                                className="mt-1 min-h-[80px]"
-                                placeholder="Agregar observaciones..."
-                            />
-                        </div>
+                    <div className="flex items-center justify-between rounded-lg border bg-surface-2 px-3 py-2.5">
+                        <span className="text-[13px] font-medium text-muted-foreground">IVA {product.iva_porcentaje}%</span>
+                        <span className="cifra text-sm font-semibold">{formatPrice(calculatedValues.iva_valor)}</span>
                     </div>
 
-                    {/* Footer */}
-                    <div className="border-t border-border p-4">
-                        <div className="mb-4 text-center">
-                            <div className="text-2xl font-bold text-foreground">Total: {formatPrice(calculatedValues.total)}</div>
-                        </div>
-                        <Button onClick={handleSave} className="w-full bg-teal-500 hover:bg-teal-600 text-white">
-                            Confirmar
+                    <div>
+                        <Label htmlFor="observacion" className="text-[13px] font-medium text-secondary-foreground">Observación</Label>
+                        <Textarea
+                            id="observacion"
+                            value={formData.concepto}
+                            onChange={(e) => handleInputChange("concepto", e.target.value)}
+                            className="mt-1.5 min-h-[88px]"
+                            placeholder="Ej.: sin cebolla, para llevar…"
+                        />
+                    </div>
+                </div>
+
+                {/* Pie */}
+                <div className="border-t bg-surface-2 px-5 py-4">
+                    <div className="mb-3 flex items-end justify-between">
+                        <span className="text-[13px] font-semibold text-muted-foreground">Total de la línea</span>
+                        <span className="cifra text-2xl font-bold leading-none tracking-[-0.02em]">{formatPrice(calculatedValues.total)}</span>
+                    </div>
+                    <div className="grid grid-cols-[auto_1fr] gap-2">
+                        <Button variant="outline" size="lg" onClick={onClose}>Cancelar</Button>
+                        <Button size="lg" onClick={handleSave}>
+                            <Check />
+                            Guardar cambios
                         </Button>
                     </div>
                 </div>

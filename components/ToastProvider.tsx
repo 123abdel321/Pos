@@ -67,44 +67,21 @@ function playToastSound(type: ToastType) {
     } catch { }
 }
 
+// Tarjeta clara con el color del aviso en el ícono y la barra, como los avisos del ERP
 const typeStyles: Record<
     ToastType,
     {
-        bg: string
-        border: string
+        tile: string
+        title: string
         progress: string
         icon: React.ComponentType<React.SVGProps<SVGSVGElement>>
-        title: string
+        label: string
     }
 > = {
-    error: {
-        bg: "bg-red-500/90 dark:bg-red-600/90",
-        border: "border-red-600/60 dark:border-red-700/60",
-        progress: "bg-red-300/80 dark:bg-red-200/70",
-        icon: AlertCircle,
-        title: "Error",
-    },
-    success: {
-        bg: "bg-emerald-500/90 dark:bg-emerald-600/90",
-        border: "border-emerald-600/60 dark:border-emerald-700/60",
-        progress: "bg-emerald-300/80 dark:bg-emerald-200/70",
-        icon: CheckCircle,
-        title: "Éxito",
-    },
-    warning: {
-        bg: "bg-amber-500/90 dark:bg-amber-600/90",
-        border: "border-amber-600/60 dark:border-amber-700/60",
-        progress: "bg-amber-300/80 dark:bg-amber-200/70",
-        icon: AlertTriangle,
-        title: "Advertencia",
-    },
-    info: {
-        bg: "bg-blue-500/90 dark:bg-blue-600/90",
-        border: "border-blue-600/60 dark:border-blue-700/60",
-        progress: "bg-blue-300/80 dark:bg-blue-200/70",
-        icon: Info,
-        title: "Información",
-    },
+    error: { tile: "bg-destructive-soft text-destructive", title: "text-destructive", progress: "bg-destructive", icon: AlertCircle, label: "Error" },
+    success: { tile: "bg-success-soft text-success", title: "text-success", progress: "bg-success", icon: CheckCircle, label: "Listo" },
+    warning: { tile: "bg-warning-soft text-warning", title: "text-warning", progress: "bg-warning", icon: AlertTriangle, label: "Atención" },
+    info: { tile: "bg-primary-soft text-primary", title: "text-primary", progress: "bg-primary", icon: Info, label: "Información" },
 }
 
 /** Componente individual de Toast */
@@ -174,11 +151,8 @@ function ToastItem({ data, onClose }: { data: ToastRecord; onClose: (id: string)
     return (
         <div
             className={[
-                "pointer-events-auto w-full max-w-md mx-auto sm:mx-0",
-                "rounded-xl border-l-4 shadow-lg shadow-black/10 text-white",
-                "backdrop-blur-sm",
-                styles.bg,
-                styles.border,
+                "pointer-events-auto relative mx-auto w-full max-w-md overflow-hidden sm:mx-0",
+                "rounded-xl border bg-card text-card-foreground shadow-xl",
                 "transition-all duration-300",
                 show
                     ? "animate-in slide-in-from-right-6 fade-in-0"
@@ -200,41 +174,33 @@ function ToastItem({ data, onClose }: { data: ToastRecord; onClose: (id: string)
             }}
             role="status"
         >
+            <div className="flex items-start gap-3 p-4">
+                <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${styles.tile}`}>
+                    <Icon className="h-[18px] w-[18px]" />
+                </div>
+                <div className="min-w-0 flex-1 pt-0.5">
+                    <p className={`text-[13px] font-semibold ${styles.title}`}>{styles.label}</p>
+                    <div className="mt-0.5 max-h-60 overflow-y-auto text-sm text-foreground/90">
+                        {html ? (
+                            <div className="max-w-none [&_a]:font-semibold [&_a]:text-primary [&_a]:underline" dangerouslySetInnerHTML={{ __html: message }} />
+                        ) : (
+                            <p className="break-words leading-snug">{message}</p>
+                        )}
+                    </div>
+                </div>
+                <button
+                    onClick={handleClose}
+                    className="-mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                    aria-label="Cerrar notificación"
+                >
+                    <X className="h-4 w-4" />
+                </button>
+            </div>
             {autoClose && (
-                <div className="w-full h-1 bg-white/20 rounded-t-xl overflow-hidden">
-                    <div
-                        className={`h-full transition-all duration-75 ${styles.progress}`}
-                        style={{ width: `${progress}%` }}
-                    />
+                <div className="absolute inset-x-0 bottom-0 h-[3px] bg-muted">
+                    <div className={`h-full transition-all duration-75 ${styles.progress}`} style={{ width: `${progress}%` }} />
                 </div>
             )}
-            <div className="p-4">
-                <div className="flex items-start gap-3">
-                    <div className="p-1.5 rounded-full bg-white/20 flex items-center justify-center shrink-0">
-                        <Icon className="h-5 w-5 text-white" />
-                    </div>
-                    <div className="flex-1 min-w-0">
-                        <p className="text-sm font-semibold">{styles.title}</p>
-                        <div className="text-sm mt-1 opacity-90 max-h-60 overflow-y-auto">
-                            {html ? (
-                                <div
-                                    className="prose prose-sm prose-invert max-w-none"
-                                    dangerouslySetInnerHTML={{ __html: message }}
-                                />
-                            ) : (
-                                <p className="break-words">{message}</p>
-                            )}
-                        </div>
-                    </div>
-                    <button
-                        onClick={handleClose}
-                        className="flex-shrink-0 text-white/80 hover:text-white transition-colors self-start p-1 rounded-full hover:bg-white/20"
-                        aria-label="Cerrar notificación"
-                    >
-                        <X className="h-4 w-4" />
-                    </button>
-                </div>
-            </div>
         </div>
     )
 }

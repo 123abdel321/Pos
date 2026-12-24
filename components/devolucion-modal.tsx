@@ -56,16 +56,16 @@ export function DevolucionModal({ idVenta, onDevuelta, onSinCaja, onClose }: Dev
 
 	return (
 		<Dialog open onOpenChange={abierto => !abierto && !enviando && onClose()}>
-			<DialogContent className="flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-xl p-0">
-				<DialogHeader className="flex-row items-center gap-2 space-y-0 border-b px-4 py-3 text-left">
+			<DialogContent className="flex max-h-[92dvh] w-[calc(100vw-1.5rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-2xl p-0">
+				<DialogHeader className="flex-row items-center gap-3 space-y-0 border-b px-5 py-4 text-left">
 					{elegida && !idVenta
 						? (
 							<Button variant="ghost" size="icon" className="-ml-2 h-8 w-8" title="Volver" disabled={enviando} onClick={() => setElegida(null)}>
 								<ArrowLeft className="h-4 w-4" />
 							</Button>
 						)
-						: <Undo2 className="h-5 w-5 text-primary" />}
-					<DialogTitle className="text-base">Devolución</DialogTitle>
+						: <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary"><Undo2 className="h-[18px] w-[18px]" /></span>}
+					<DialogTitle className="text-[17px]">Devolución</DialogTitle>
 					<DialogDescription className="sr-only">Devuelve productos de una factura con una nota crédito</DialogDescription>
 				</DialogHeader>
 
@@ -262,8 +262,8 @@ function Productos({ id, enviando, setEnviando, onDevuelta, onSinCaja }: {
 				</div>
 
 				{avisos.map(aviso => (
-					<div key={aviso} className="flex gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-						<AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+					<div key={aviso} className="flex gap-2 rounded-lg border border-warning-line bg-warning-soft p-3 text-sm">
+						<AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
 						<span>{aviso}</span>
 					</div>
 				))}

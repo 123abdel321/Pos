@@ -2,7 +2,6 @@
 import { useAuth } from '@/contexts/AuthContext';
 import { useRouter } from 'next/navigation';
 import { useEffect, ReactNode, useState } from 'react';
-import { useTheme } from '@/components/theme-provider';
 
 interface ProtectedRouteProps {
     children: ReactNode;
@@ -10,7 +9,6 @@ interface ProtectedRouteProps {
 
 const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
     const { isAuthenticated, loading } = useAuth();
-    const { theme } = useTheme();
     const router = useRouter();
     const [showLoading, setShowLoading] = useState(true);
 
@@ -29,143 +27,40 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
     }, [loading]);
 
     if (showLoading) {
+        // Esqueleto con la forma del punto de venta: riel, barra, pedidos, catálogo y pedido
+        const bloque = "animate-pulse rounded-lg bg-muted";
         return (
-            <div className={`min-h-screen ${
-                theme === 'dark' ? 'bg-gray-900' : 'bg-gray-50'
-            }`}>
-                {/* Header skeleton */}
-                <div className={`border-b ${
-                    theme === 'dark' ? 'border-gray-700 bg-gray-800' : 'border-gray-200 bg-white'
-                } p-4`}>
-                    <div className="flex justify-between items-center">
-                        <div className="flex items-center space-x-4">
-                            {/* Logo skeleton */}
-                            <div className={`h-8 w-8 rounded-lg animate-pulse ${
-                                theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                            }`}></div>
-                            {/* Título skeleton */}
-                            <div className={`h-6 w-32 rounded animate-pulse ${
-                                theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                            }`}></div>
-                            {/* Ubicación skeleton */}
-                            <div className={`h-5 w-48 rounded animate-pulse ${
-                                theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                            }`}></div>
-                        </div>
-                        
-                        {/* Botones del header skeleton */}
-                        <div className="flex space-x-2">
-                            {[1, 2, 3, 4].map((i) => (
-                                <div 
-                                    key={i}
-                                    className={`h-9 w-9 rounded-md animate-pulse ${
-                                        theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                                    }`}
-                                ></div>
-                            ))}
-                        </div>
-                    </div>
+            <div className="flex h-screen overflow-hidden bg-background">
+                <div className="hidden w-[76px] shrink-0 flex-col items-center gap-3 bg-sidebar py-3 lg:flex">
+                    <div className="h-11 w-11 rounded-lg bg-white/10" />
+                    {Array.from({ length: 4 }).map((_, i) => <div key={i} className="h-12 w-12 rounded-xl bg-white/5" />)}
                 </div>
-
-                {/* Main content skeleton - Estructura del POS */}
-                <div className="flex h-[calc(100vh-80px)]">
-                    {/* Columna izquierda - Pedidos pendientes */}
-                    <div className={`w-16 border-r ${
-                        theme === 'dark' ? 'border-gray-700 bg-gray-800' : 'border-gray-200 bg-white'
-                    } p-2`}>
-                        {[1, 2, 3, 4, 5].map((i) => (
-                            <div 
-                                key={i}
-                                className={`h-12 w-12 rounded-lg animate-pulse mb-2 ${
-                                    theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                                }`}
-                                style={{ animationDelay: `${i * 0.1}s` }}
-                            ></div>
-                        ))}
+                <div className="flex min-w-0 flex-1 flex-col">
+                    <div className="flex h-[60px] items-center gap-3 border-b bg-card px-5">
+                        <div className={`${bloque} h-5 w-40`} />
+                        <div className={`${bloque} h-9 w-44`} />
+                        <div className={`${bloque} ml-auto h-9 w-32`} />
                     </div>
-
-                    {/* Área principal - Selector de ubicación y productos */}
-                    <div className="flex-1 flex flex-col">
-                        {/* Selector de ubicación skeleton */}
-                        <div className={`p-4 border-b ${
-                            theme === 'dark' ? 'border-gray-700' : 'border-gray-200'
-                        }`}>
-                            <div className={`h-10 w-64 rounded-lg animate-pulse ${
-                                theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                            }`}></div>
+                    <div className="flex min-h-0 flex-1">
+                        <div className="hidden w-[280px] space-y-2 border-r bg-card p-3 lg:block">
+                            <div className={`${bloque} h-9`} />
+                            {Array.from({ length: 4 }).map((_, i) => <div key={i} className={`${bloque} h-20 rounded-xl`} />)}
                         </div>
-                        
-                        {/* Grid de productos skeleton */}
-                        <div className="flex-1 p-4">
-                            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
-                                {[...Array(18)].map((_, i) => (
-                                    <div 
-                                        key={i}
-                                        className={`aspect-square rounded-lg animate-pulse ${
-                                            theme === 'dark' ? 'bg-gray-800' : 'bg-gray-200'
-                                        }`}
-                                        style={{ animationDelay: `${i * 0.05}s` }}
-                                    ></div>
-                                ))}
+                        <div className="flex-1 p-5">
+                            <div className={`${bloque} h-12 rounded-xl`} />
+                            <div className="mt-3 flex gap-2">
+                                {Array.from({ length: 5 }).map((_, i) => <div key={i} className={`${bloque} h-8 w-24 rounded-full`} />)}
+                            </div>
+                            <div className="mt-5 grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
+                                {Array.from({ length: 10 }).map((_, i) => <div key={i} className={`${bloque} h-52 rounded-xl`} />)}
                             </div>
                         </div>
-                    </div>
-
-                    {/* Panel derecho - Orden actual */}
-                    <div className={`w-96 border-l ${
-                        theme === 'dark' ? 'border-gray-700 bg-gray-800' : 'border-gray-200 bg-white'
-                    } p-4`}>
-                        {/* Título del panel */}
-                        <div className={`h-8 w-32 rounded animate-pulse mb-6 ${
-                            theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                        }`}></div>
-                        
-                        {/* Items del pedido skeleton */}
-                        <div className="space-y-3">
-                            {[...Array(4)].map((_, i) => (
-                                <div 
-                                    key={i}
-                                    className={`h-16 rounded-lg animate-pulse ${
-                                        theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                                    }`}
-                                    style={{ animationDelay: `${i * 0.1}s` }}
-                                ></div>
-                            ))}
-                        </div>
-                        
-                        {/* Totales skeleton */}
-                        <div className="mt-6 space-y-2">
-                            <div className={`h-4 w-24 rounded animate-pulse ${
-                                theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                            }`}></div>
-                            <div className={`h-4 w-20 rounded animate-pulse ${
-                                theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                            }`}></div>
-                            <div className={`h-6 w-28 rounded animate-pulse ${
-                                theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                            }`}></div>
-                        </div>
-                        
-                        {/* Botones de acción skeleton */}
-                        <div className="mt-6 flex space-x-2">
-                            <div className={`h-10 flex-1 rounded animate-pulse ${
-                                theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                            }`}></div>
-                            <div className={`h-10 flex-1 rounded animate-pulse ${
-                                theme === 'dark' ? 'bg-gray-700' : 'bg-gray-300'
-                            }`}></div>
+                        <div className="hidden w-[400px] space-y-3 border-l bg-card p-4 lg:block">
+                            <div className={`${bloque} h-10`} />
+                            <div className={`${bloque} h-14 rounded-xl`} />
+                            <div className={`${bloque} mt-auto h-14 rounded-xl`} />
                         </div>
                     </div>
-                </div>
-
-                {/* Loading indicator discreto en esquina */}
-                <div className={`fixed bottom-4 right-4 flex items-center space-x-2 px-3 py-2 rounded-full ${
-                    theme === 'dark' ? 'bg-gray-800 text-white' : 'bg-white text-gray-600 shadow-lg'
-                }`}>
-                    <div className={`h-3 w-3 rounded-full animate-pulse ${
-                        theme === 'dark' ? 'bg-blue-400' : 'bg-blue-500'
-                    }`}></div>
-                    <span className="text-sm font-medium">Cargando...</span>
                 </div>
             </div>
         );

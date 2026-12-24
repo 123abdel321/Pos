@@ -12,6 +12,8 @@ interface Atajos {
 	teclas: Record<string, () => void>
 	/** "+" y "-" cambian la cantidad del último producto. */
 	onCantidad: (cambio: 1 | -1) => void
+	/** Alt+1…9: el pedido abierto en esa posición de las pestañas. */
+	onPedido?: (numero: number) => void
 }
 
 /** Teclado del punto de venta. Con una ventana abierta manda la ventana. */
@@ -21,6 +23,14 @@ export function useAtajos(atajos: Atajos) {
 
 	useEffect(() => {
 		const alPresionar = (e: KeyboardEvent) => {
+			// Por e.code: con Alt, algunas distribuciones de teclado no dan el número en e.key
+			const numero = /^Digit([1-9])$/.exec(e.code)
+			if (e.altKey && !e.ctrlKey && !e.metaKey && numero && actuales.current.onPedido && !hayAlgoAbierto()) {
+				e.preventDefault()
+				if (!e.repeat) actuales.current.onPedido(Number(numero[1]))
+				return
+			}
+
 			if (e.ctrlKey || e.altKey || e.metaKey || hayAlgoAbierto()) return
 
 			const accion = actuales.current.teclas[e.key]

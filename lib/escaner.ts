@@ -1,5 +1,6 @@
 import apiClient from "@/app/api/apiClient"
 import type { Producto } from "@/types/producto"
+import { buscarEnCatalogo, normalizar, type Catalogo } from "@/lib/catalogo"
 
 export type Lectura =
 	| { tipo: "producto"; producto: Producto; cantidad: number }
@@ -25,7 +26,7 @@ function variantes(codigo: string): string[] {
  * Lo que se escaneó o se escribió antes de Enter. "3*codigo" son 3 unidades.
  * Primero el código exacto; si no es un código de barras, también vale un nombre que dé un solo producto.
  */
-export async function leer(texto: string, bodegaId: number, cargados: Producto[]): Promise<Lectura> {
+export async function leer(texto: string, bodegaId: number, cargados: Producto[], catalogo: Catalogo | null = null): Promise<Lectura> {
 	const partes = texto.match(/^(\d{1,4}(?:[.,]\d{1,3})?)\s*\*\s*(.+)$/)
 	const cantidad = partes ? Number(partes[1].replace(",", ".")) : 1
 	const codigo = (partes ? partes[2] : texto).trim()
@@ -38,14 +39,24 @@ export async function leer(texto: string, bodegaId: number, cargados: Producto[]
 	const cargado = conCodigo(cargados)
 	if (cargado) return { tipo: "producto", producto: cargado, cantidad }
 
+	// Con el catálogo en el equipo no se espera al servidor. Si no está, se pregunta igual: pudo crearse hace un momento
+	const enCatalogo = catalogo && codigos.map(c => catalogo.porCodigo.get(normalizar(c))).find(Boolean)
+	if (enCatalogo) return { tipo: "producto", producto: enCatalogo, cantidad }
+
+	const esDeBarras = /^\d{8,14}$/.test(codigo)
+
+	if (!esDeBarras && catalogo) {
+		const parecidos = buscarEnCatalogo(catalogo, codigo)
+		if (parecidos.length === 1) return { tipo: "producto", producto: parecidos[0], cantidad }
+		if (parecidos.length > 1) return { tipo: "varios", texto: codigo }
+	}
+
 	for (const c of codigos) {
 		const producto = conCodigo(await consultar({ codigo: c, id_bodega: bodegaId }))
 		if (producto) return { tipo: "producto", producto, cantidad }
 	}
 
-	const esDeBarras = /^\d{8,14}$/.test(codigo)
-
-	if (!esDeBarras) {
+	if (!esDeBarras && !catalogo) {
 		const parecidos = await consultar({ search: codigo, id_bodega: bodegaId })
 		if (parecidos.length === 1) return { tipo: "producto", producto: parecidos[0], cantidad }
 		if (parecidos.length > 1) return { tipo: "varios", texto: codigo }

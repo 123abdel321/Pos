@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { socketDeTiempoReal } from '@/lib/tiempoReal';
 
 const apiClient = axios.create({
     baseURL: process.env.NEXT_PUBLIC_ERP_URL ? `${process.env.NEXT_PUBLIC_ERP_URL}/api` : 'http://localhost:8000/api',
@@ -16,6 +17,9 @@ apiClient.interceptors.request.use((config) => {
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
         }
+        // Así el ERP avisa a las otras cajas y no a esta, que ya tiene el cambio
+        const socket = socketDeTiempoReal();
+        if (socket) config.headers['X-Socket-ID'] = socket;
     }
     return config;
 });

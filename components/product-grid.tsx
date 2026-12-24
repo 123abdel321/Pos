@@ -2,48 +2,71 @@
 
 "use client"
 
-import { useState, useEffect, useRef } from "react"
+import { memo, useState, useEffect, useRef, useMemo, useDeferredValue, useCallback } from "react"
 import { ID_BUSCADOR } from "@/hooks/useAtajos"
+import { useCatalogo } from "@/hooks/useCatalogo"
 import { avisar } from "@/lib/avisar"
+import { buscarEnCatalogo } from "@/lib/catalogo"
 import { leer, sonar } from "@/lib/escaner"
 import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { Search, Package, Barcode, Warehouse, User } from "lucide-react"
+import { Package, Warehouse, ScanBarcode, LayoutGrid, Plus, X, CheckCircle2, AlertCircle, PackageSearch } from "lucide-react"
+import { cn } from "@/lib/utils"
 import { Producto, Familia } from '@/types/producto'
 import apiClient from "@/app/api/apiClient"
 
 interface ProductGridProps {
     onProductSelect: (product: Producto, quantity?: number) => void
     bodegaId: number | null
-    selectedCliente: any | null  // Ajusta el tipo según tu definición
+    /** Con la empresa, el catálogo guardado en el equipo no se mezcla entre empresas. */
+    empresaId: number | null
+    selectedCliente: any | null
 }
 
-export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: ProductGridProps) {
-    const [productos, setProductos] = useState<Producto[]>([])
-    const [familias, setFamilias] = useState<Familia[]>([])
-    const [filteredProducts, setFilteredProducts] = useState<Producto[]>([])
-    const [selectedCategory, setSelectedCategory] = useState("todos")
+/** Cuántas tarjetas se dibujan de una vez: el resto aparece al bajar. */
+const POR_TANDA = 60
+
+const formatoPeso = new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", minimumFractionDigits: 0 })
+
+const urlImagen = (imagenPath: string | null) => {
+    if (!imagenPath) return null
+    if (imagenPath.startsWith('http')) return imagenPath
+    return 'https://porfaolioerpbucket.nyc3.digitaloceanspaces.com/' + imagenPath.replace(/^\//, '')
+}
+
+const existenciasDe = (producto: Producto) =>
+    producto.inventarios.reduce((total, inv) => total + (Number.parseFloat(inv.cantidad) || 0), 0)
+
+/**
+ * Catálogo de la bodega. Con el catálogo en el equipo, buscar y escanear no esperan al servidor;
+ * si el ERP todavía no lo ofrece, busca en el servidor como antes.
+ */
+export const ProductGrid = memo(function ProductGrid({ onProductSelect, bodegaId, empresaId, selectedCliente }: ProductGridProps) {
+    const { catalogo, estado } = useCatalogo(empresaId, bodegaId)
+    const local = estado === "local" && catalogo !== null
+
     const [searchTerm, setSearchTerm] = useState("")
-    const [loading, setLoading] = useState(true)
-    const [searching, setSearching] = useState(false)
+    // Mientras se escribe, el campo responde primero y la lista se pone al día después
+    const busqueda = useDeferredValue(searchTerm)
+    const [idFamilia, setIdFamilia] = useState<number | null>(null)
+    const [limite, setLimite] = useState(POR_TANDA)
     const searchInputRef = useRef<HTMLInputElement>(null)
 
-    useEffect(() => {
-        if (searchInputRef.current) searchInputRef.current.focus()
-    }, [])
-
-    useEffect(() => {
-        apiClient.get('/familia/combo-familia')
-            .then(({ data }) => setFamilias(Array.isArray(data.data) ? data.data : []))
-            .catch(() => setFamilias([]))
-    }, [])
-
-    // Lo que ya está en pantalla: al escanear, el buscador se llena y se vacía sin tener que cargar de nuevo
+    // --- Búsqueda en el servidor: solo si no hay catálogo en el equipo ---
+    const [delServidor, setDelServidor] = useState<Producto[]>([])
+    const [familiasServidor, setFamiliasServidor] = useState<Familia[]>([])
+    const [searching, setSearching] = useState(false)
     const cargado = useRef<string | null>(null)
 
     useEffect(() => {
-        if (!bodegaId) return
+        if (estado !== "servidor") return
+        apiClient.get('/familia/combo-familia')
+            .then(({ data }) => setFamiliasServidor(Array.isArray(data.data) ? data.data : []))
+            .catch(() => setFamiliasServidor([]))
+    }, [estado])
+
+    useEffect(() => {
+        if (estado !== "servidor" || !bodegaId) return
         const texto = searchTerm.trim()
         const consulta = `${bodegaId}|${texto}`
         if (cargado.current === consulta) return
@@ -56,15 +79,12 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
                 const { data } = await apiClient.get('/producto/combo-producto', { params })
                 if (!vigente) return
                 const lista = data.data || data
-                setProductos(Array.isArray(lista) ? lista : [])
+                setDelServidor(Array.isArray(lista) ? lista : [])
                 cargado.current = consulta
             } catch (error) {
                 console.error('Error cargando productos:', error)
             } finally {
-                if (vigente) {
-                    setSearching(false)
-                    setLoading(false)
-                }
+                if (vigente) setSearching(false)
             }
         }, cargado.current === null ? 0 : 400)
 
@@ -73,8 +93,45 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
             clearTimeout(espera)
             setSearching(false)
         }
-    }, [searchTerm, bodegaId])
+    }, [searchTerm, bodegaId, estado])
 
+    // --- Lo que se muestra ---
+    const todos = local ? catalogo.productos : delServidor
+    const familias: Familia[] = local ? catalogo.familias : familiasServidor
+
+    const encontrados = useMemo(
+        () => local ? buscarEnCatalogo(catalogo, busqueda) : delServidor,
+        [local, catalogo, busqueda, delServidor]
+    )
+
+    const cuentaPorFamilia = useMemo(() => encontrados.reduce<Record<number, number>>((cuenta, p) => {
+        if (p.familia?.id) cuenta[p.familia.id] = (cuenta[p.familia.id] || 0) + 1
+        return cuenta
+    }, {}), [encontrados])
+
+    const filteredProducts = useMemo(
+        () => idFamilia === null ? encontrados : encontrados.filter(p => p.familia?.id === idFamilia),
+        [encontrados, idFamilia]
+    )
+
+    // Con el catálogo completo, solo las familias que tienen algo para vender en esta bodega
+    const familiasVisibles = local ? familias.filter(f => cuentaPorFamilia[f.id] || f.id === idFamilia) : familias
+
+    useEffect(() => { setLimite(POR_TANDA) }, [busqueda, idFamilia, bodegaId])
+
+    // Al llegar al final de la lista se dibuja la siguiente tanda
+    const final = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        const marca = final.current
+        if (!marca || filteredProducts.length <= limite) return
+        const observador = new IntersectionObserver(([entrada]) => {
+            if (entrada.isIntersecting) setLimite(actual => actual + POR_TANDA)
+        }, { rootMargin: "600px" })
+        observador.observe(marca)
+        return () => observador.disconnect()
+    }, [filteredProducts.length, limite])
+
+    // --- Lector de códigos ---
     // Las lecturas van en fila: el lector puede mandar la siguiente antes de que responda la anterior
     const fila = useRef(Promise.resolve())
     const [leyendo, setLeyendo] = useState(0)
@@ -83,7 +140,7 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
 
     alLeer.current = async (texto) => {
         if (!sePuedeAgregar()) return
-        const lectura = await leer(texto, bodegaId!, productos)
+        const lectura = await leer(texto, bodegaId!, todos, local ? catalogo : null)
 
         if (lectura.tipo === "producto") {
             onProductSelect(lectura.producto, lectura.cantidad)
@@ -108,17 +165,6 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
             .finally(() => setLeyendo(n => n - 1))
     }
 
-    // Filtro por categoría
-    useEffect(() => {
-        let filtered = productos
-        if (selectedCategory !== "todos") {
-            filtered = filtered.filter(product =>
-                product.familia.nombre.toLowerCase().includes(selectedCategory.toLowerCase())
-            )
-        }
-        setFilteredProducts(filtered)
-    }, [productos, selectedCategory])
-
     const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
         if (e.key === 'Enter') {
             e.preventDefault()
@@ -132,267 +178,284 @@ export function ProductGrid({ onProductSelect, bodegaId, selectedCliente }: Prod
         }
     }
 
-    const sePuedeAgregar = (): boolean => {
+    function sePuedeAgregar(): boolean {
         if (!bodegaId) {
-            window.dispatchEvent(new CustomEvent('showError', {
-                detail: { message: 'Selecciona una bodega primero', type: 'warning', html: true, autoClose: true, duration: 5000 }
-            }));
-            return false;
+            avisar('Selecciona una bodega primero', 'warning', 5000)
+            return false
         }
         if (!selectedCliente) {
-            window.dispatchEvent(new CustomEvent('showError', {
-                detail: { message: 'Selecciona un cliente primero', type: 'warning', html: true, autoClose: true, duration: 5000 }
-            }));
-            return false;
+            avisar('Selecciona un cliente primero', 'warning', 5000)
+            return false
         }
-        return true;
+        return true
     }
 
-    const handleProductSelect = (product: Producto) => {
-        if (!sePuedeAgregar()) return;
-        onProductSelect(product);
+    // La tarjeta no se vuelve a dibujar por cada cambio del pedido: la función es siempre la misma
+    const alElegir = useRef<(producto: Producto) => void>(() => {})
+    alElegir.current = (product) => {
+        if (!sePuedeAgregar()) return
+        onProductSelect(product)
 
         // Solo enfocar si NO es dispositivo táctil (evita teclado emergente en móvil/tablet)
-        const isTouch = window.matchMedia('(pointer: coarse)').matches;
-        if (!isTouch) {
-            setTimeout(() => searchInputRef.current?.focus(), 100);
+        if (!window.matchMedia('(pointer: coarse)').matches) {
+            setTimeout(() => searchInputRef.current?.focus(), 100)
         }
     }
+    const handleProductSelect = useCallback((producto: Producto) => alElegir.current(producto), [])
 
-    const categories = [
-        { id: "todos", name: "TODOS" },
-        ...familias.map(familia => ({
-            id: familia.nombre.toLowerCase(),
-            name: familia.nombre.toUpperCase()
-        }))
-    ]
-
-    const formatPrice = (price: string) => {
-        return new Intl.NumberFormat("es-CO", {
-            style: "currency",
-            currency: "COP",
-            minimumFractionDigits: 0,
-        }).format(Number.parseFloat(price))
+    const limpiarBusqueda = () => {
+        setSearchTerm("")
+        searchInputRef.current?.focus()
     }
 
-    const getStockStatus = (quantity: number) => {
-        if (quantity <= 0) return { color: "destructive", text: "Sin stock" }
-        if (quantity <= 5) return { color: "warning", text: "Poco stock" }
-        return { color: "success", text: "En stock" }
-    }
-
-    const getImageUrl = (imagenPath: string | null) => {
-        if (!imagenPath) return null
-        if (imagenPath.startsWith('http')) return imagenPath
-        return 'https://porfaolioerpbucket.nyc3.digitaloceanspaces.com/' + imagenPath.replace(/^\//, '')
-    }
-
-    const getTotalStock = (inventarios: any[]) => {
-        return inventarios.reduce((total, inv) => total + Number.parseFloat(inv.cantidad), 0)
-    }
-
-    // Si no hay bodega, mostrar mensaje (no se pueden cargar productos)
+    // Si no hay bodega, no se pueden cargar productos
     if (!bodegaId) {
         return (
-            <div className="flex flex-col items-center justify-center h-full p-8 text-center">
-                <Warehouse className="h-16 w-16 text-muted-foreground mb-4" />
-                <h3 className="text-lg font-medium mb-2">Selecciona una bodega</h3>
-                <p className="text-muted-foreground text-sm">Usa el selector en la barra superior.</p>
+            <div className="flex h-full flex-col items-center justify-center p-8 text-center">
+                <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-warning-soft">
+                    <Warehouse className="h-8 w-8 text-warning" />
+                </div>
+                <h3 className="text-base font-semibold">Elige una bodega para vender</h3>
+                <p className="mt-1 max-w-xs text-sm text-muted-foreground">Los productos y su inventario salen de la bodega. Elígela en la barra de arriba.</p>
             </div>
         )
     }
 
+    const cargando = estado === "cargando" || (estado === "servidor" && cargado.current === null) || (!local && searching)
+
     return (
-        <div className="p-3 sm:p-4">
-            {/* Barra de búsqueda */}
-            <div className="relative mb-4">
-                <div className="flex items-center gap-2">
-                    <Barcode className="h-5 w-5 text-primary" />
-                    <div className="relative flex-1">
-                        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                        <Input
-                            ref={searchInputRef}
-                            id={ID_BUSCADOR}
-                            autoComplete="off"
-                            title="F2 para volver aquí. Escribe 3* antes del código para agregar 3"
-                            placeholder="Escanear código de barras o buscar producto..."
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                            onKeyDown={handleKeyDown}
-                            autoFocus
-                            className="pl-10 pr-10 text-base sm:text-lg py-2 h-10 sm:h-12 bg-input border border-border shadow-sm focus:ring-2 focus:ring-primary/40 focus:border-primary"
-                        />
-                        {(searching || leyendo > 0 || (searchTerm === "" && loading)) && (
-                            <div className="absolute right-3 top-1/2 -translate-y-1/2">
-                                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-primary"></div>
-                            </div>
+        <div className="min-h-full">
+            {/* Buscador y familias */}
+            <div className="sticky top-0 z-20 border-b bg-background/90 px-4 pb-3 pt-4 backdrop-blur-md sm:px-5">
+                <div className="group relative">
+                    <ScanBarcode className="pointer-events-none absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground transition-colors group-focus-within:text-primary" />
+                    <Input
+                        ref={searchInputRef}
+                        id={ID_BUSCADOR}
+                        autoComplete="off"
+                        title="F2 para volver aquí. Escribe 3* antes del código para agregar 3"
+                        placeholder="Escanea el código de barras o busca un producto…"
+                        value={searchTerm}
+                        onChange={(e) => setSearchTerm(e.target.value)}
+                        onKeyDown={handleKeyDown}
+                        autoFocus
+                        className="h-12 rounded-xl pl-12 pr-24 text-base font-medium shadow-xs md:text-[15px]"
+                    />
+                    <div className="absolute right-3 top-1/2 flex -translate-y-1/2 items-center gap-2">
+                        {(searching || leyendo > 0 || cargando) && (
+                            <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/25 border-t-primary" />
+                        )}
+                        {searchTerm ? (
+                            <button
+                                onClick={limpiarBusqueda}
+                                className="flex h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                title="Limpiar (Esc)"
+                            >
+                                <X className="h-3.5 w-3.5" /> Limpiar
+                            </button>
+                        ) : (
+                            <kbd className="tecla hidden text-muted-foreground sm:inline-flex">F2</kbd>
                         )}
                     </div>
                 </div>
-            </div>
 
-            {/* Categorías */}
-            <div className="flex flex-wrap gap-1 mb-4 max-h-16 overflow-y-auto">
-                <span
-                    onClick={() => setSelectedCategory("todos")}
-                    className={`inline-flex items-center px-2 py-1 rounded-full text-xs cursor-pointer transition-colors ${
-                        selectedCategory === "todos"
-                            ? "bg-primary text-primary-foreground"
-                            : "bg-muted text-muted-foreground hover:bg-muted/80"
-                    }`}
-                >
-                    TODOS
-                </span>
-                {categories.slice(1, 15).map((category) => (
-                    <span
-                        key={category.id}
-                        onClick={() => setSelectedCategory(category.id)}
-                        className={`inline-flex items-center px-2 py-1 rounded-full text-xs cursor-pointer transition-colors ${
-                            selectedCategory === category.id
-                                ? "bg-primary text-primary-foreground"
-                                : "bg-muted text-muted-foreground hover:bg-muted/80"
-                        }`}
-                    >
-                        {category.name.split(' ')[0]}
-                    </span>
-                ))}
-                {categories.length > 15 && (
-                    <span className="inline-flex items-center px-2 py-1 rounded-full text-xs bg-muted text-muted-foreground">
-                        +{categories.length - 15}
-                    </span>
-                )}
-            </div>
-
-            {/* Contador y limpiar búsqueda */}
-            <div className="mb-4 flex justify-between items-center gap-3">
-                <p className="text-sm font-semibold text-foreground">
-                    Productos encontrados: {filteredProducts.length}
-                </p>
-                {ultimo && !searchTerm && (
-                    <p aria-live="polite" className={`truncate text-sm ${ultimo.bien ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
-                        {ultimo.bien ? "Agregado: " : ""}{ultimo.texto}
-                    </p>
-                )}
-                {searchTerm && (
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                            setSearchTerm("")
-                            searchInputRef.current?.focus()
-                        }}
-                        className="text-xs"
-                    >
-                        Limpiar búsqueda
-                    </Button>
-                )}
-            </div>
-            
-            {/* Grid de productos - Responsivo */}
-            {loading || searching ? (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-3">
-                    {Array.from({ length: 10 }).map((_, i) => (
-                        <Card key={i} className="p-2 sm:p-3 animate-pulse">
-                            <div className="h-24 sm:h-28 bg-muted rounded mb-2"></div>
-                            <div className="h-3 bg-muted rounded mb-1"></div>
-                            <div className="h-3 bg-muted rounded w-2/3 mb-2"></div>
-                            <div className="h-5 bg-muted rounded w-1/2"></div>
-                        </Card>
-                    ))}
-                </div>
-            ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-2 sm:gap-3">
-                    {filteredProducts.map((product) => {
-                        const totalStock = getTotalStock(product.inventarios)
-                        const stockStatus = getStockStatus(totalStock)
-
-                        return (
-                            <Card
-                                key={product.id}
-                                className="cursor-pointer transition-all hover:shadow-lg group border overflow-hidden flex flex-col h-full"
-                                onClick={() => handleProductSelect(product)}
+                {familiasVisibles.length > 0 && (
+                    <div className="sin-barra -mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1">
+                        <BotonFamilia activa={idFamilia === null} cuenta={encontrados.length} onClick={() => setIdFamilia(null)}>
+                            <LayoutGrid className="h-3.5 w-3.5" />
+                            <span>Todos</span>
+                        </BotonFamilia>
+                        {familiasVisibles.map((familia) => (
+                            <BotonFamilia
+                                key={familia.id}
+                                activa={idFamilia === familia.id}
+                                cuenta={cuentaPorFamilia[familia.id]}
+                                onClick={() => setIdFamilia(actual => actual === familia.id ? null : familia.id)}
                             >
-                                {/* Imagen / placeholder */}
-                                <div className="relative bg-muted aspect-square w-full overflow-hidden">
-                                    {product.familia?.nombre && (
-                                        <div className="absolute top-1 left-1 bg-black/50 text-white text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-sm z-10 font-medium uppercase tracking-wider backdrop-blur-[1px]">
-                                            {product.familia.nombre}
-                                        </div>
-                                    )}
-                                    {product.imagen ? (
-                                        <img
-                                            src={getImageUrl(product.imagen) || ''}
-                                            alt={product.nombre}
-                                            className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                                            onError={(e) => {
-                                                e.currentTarget.style.display = 'none'
-                                            }}
-                                        />
-                                    ) : (
-                                        <div className="absolute inset-0 flex items-center justify-center">
-                                            <Package className="h-8 w-8 sm:h-10 sm:w-10 text-muted-foreground" />
-                                        </div>
-                                    )}
-                                </div>
+                                <span className="max-w-[160px] truncate">{familia.nombre}</span>
+                            </BotonFamilia>
+                        ))}
+                    </div>
+                )}
+            </div>
 
-                                {/* Contenido */}
-                                <div className="p-2 sm:p-3 flex flex-col flex-1">
-                                    <h3 className="font-bold text-xs sm:text-sm line-clamp-2 leading-tight text-center min-h-[2rem]">
-                                        {product.nombre}
-                                    </h3>
-                                    <div className="text-center my-1 sm:my-2">
-                                        {(() => {
-                                            const precioNumber = Number(product.precio)
-                                            const formattedPrice = formatPrice(`${precioNumber}`)
-                                            const isHighPrice = precioNumber >= 1000000
-                                            return (
-                                                <div className={`${isHighPrice ? "text-sm sm:text-base" : "text-base sm:text-lg"} font-bold text-primary/90 group-hover:text-primary`}>
-                                                    {formattedPrice}
-                                                </div>
-                                            )
-                                        })()}
-                                    </div>
-                                    <div className="flex items-center justify-between gap-1 mt-auto border-t pt-1.5 sm:pt-2 text-[10px] sm:text-xs">
-                                        <div className="flex items-center gap-1">
-                                            <div className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
-                                                stockStatus.color === "destructive"
-                                                    ? "bg-destructive"
-                                                    : stockStatus.color === "warning"
-                                                    ? "bg-warning"
-                                                    : "bg-success"
-                                            }`} />
-                                            <span className="text-muted-foreground">{stockStatus.text}</span>
-                                        </div>
-                                        <span className="font-mono bg-muted px-1.5 py-0.5 rounded">
-                                            {totalStock}
-                                        </span>
-                                    </div>
-                                </div>
-                            </Card>
-                        )
-                    })}
-                </div>
-            )}
-
-            {/* Estado vacío */}
-            {filteredProducts.length === 0 && !loading && !searching && (
-                <div className="text-center py-12">
-                    <Package className="h-16 w-16 text-muted-foreground mx-auto mb-4" />
-                    <p className="text-muted-foreground mb-2">No se encontraron productos</p>
-                    {searchTerm && (
-                        <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                                setSearchTerm("")
-                                searchInputRef.current?.focus()
-                            }}
+            <div className="px-4 py-4 sm:px-5">
+                {/* Resultado y último escaneo */}
+                <div className="mb-3 flex min-h-7 items-center justify-between gap-3">
+                    <p className="text-[13px] text-muted-foreground">
+                        {cargando ? "Cargando productos…" : (
+                            <><b className="font-semibold text-foreground">{filteredProducts.length.toLocaleString("es-CO")}</b> {filteredProducts.length === 1 ? "producto" : "productos"}{busqueda ? <> para «{busqueda}»</> : null}</>
+                        )}
+                    </p>
+                    {ultimo && !searchTerm && (
+                        <p
+                            aria-live="polite"
+                            className={cn(
+                                "flex min-w-0 items-center gap-1.5 truncate rounded-full border px-2.5 py-1 text-xs font-semibold",
+                                ultimo.bien ? "border-success-line bg-success-soft text-success" : "border-destructive-line bg-destructive-soft text-destructive"
+                            )}
                         >
-                            Ver todos los productos
-                        </Button>
+                            {ultimo.bien ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> : <AlertCircle className="h-3.5 w-3.5 shrink-0" />}
+                            <span className="truncate">{ultimo.bien ? "Agregado: " : ""}{ultimo.texto}</span>
+                        </p>
                     )}
                 </div>
+
+                {/* Productos */}
+                {cargando && filteredProducts.length === 0 ? (
+                    <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
+                        {Array.from({ length: 12 }).map((_, i) => (
+                            <div key={i} className="overflow-hidden rounded-xl border bg-card">
+                                <div className="aspect-[4/3] animate-pulse bg-muted" />
+                                <div className="space-y-2 p-3">
+                                    <div className="h-3 animate-pulse rounded bg-muted" />
+                                    <div className="h-3 w-2/3 animate-pulse rounded bg-muted" />
+                                    <div className="h-5 w-1/2 animate-pulse rounded bg-muted" />
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                ) : filteredProducts.length > 0 ? (
+                    <>
+                        <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
+                            {filteredProducts.slice(0, limite).map((product) => (
+                                <TarjetaProducto key={product.id} product={product} onSelect={handleProductSelect} />
+                            ))}
+                        </div>
+                        {filteredProducts.length > limite && (
+                            <div ref={final} className="flex justify-center py-6">
+                                <Button variant="outline" size="sm" onClick={() => setLimite(actual => actual + POR_TANDA)}>
+                                    Ver más ({(filteredProducts.length - limite).toLocaleString("es-CO")})
+                                </Button>
+                            </div>
+                        )}
+                    </>
+                ) : (
+                    <div className="flex flex-col items-center py-16 text-center">
+                        <div className="mb-4 flex h-16 w-16 items-center justify-center rounded-2xl bg-muted">
+                            <PackageSearch className="h-8 w-8 text-muted-foreground" />
+                        </div>
+                        <p className="text-base font-semibold">No encontramos productos</p>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                            {searchTerm ? "Revisa el código o busca con otra palabra." : idFamilia !== null ? "Esta familia no tiene productos en la bodega." : "Esta bodega no tiene productos para vender."}
+                        </p>
+                        {(searchTerm || idFamilia !== null) && (
+                            <Button variant="outline" size="sm" onClick={() => { setIdFamilia(null); limpiarBusqueda() }} className="mt-4">
+                                Ver todos los productos
+                            </Button>
+                        )}
+                    </div>
+                )}
+            </div>
+        </div>
+    )
+})
+
+function BotonFamilia({ activa, cuenta, onClick, children }: { activa: boolean; cuenta?: number; onClick: () => void; children: React.ReactNode }) {
+    return (
+        <button
+            onClick={onClick}
+            aria-pressed={activa}
+            className={cn(
+                "flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12.5px] font-semibold transition-colors",
+                activa
+                    ? "border-primary bg-primary text-primary-foreground shadow-xs"
+                    : "border-border bg-card text-secondary-foreground hover:border-primary hover:text-foreground"
             )}
+        >
+            {children}
+            {!!cuenta && (
+                <span className={cn("cifra text-[11px] font-semibold", activa ? "text-white/75" : "text-muted-foreground")}>{cuenta.toLocaleString("es-CO")}</span>
+            )}
+        </button>
+    )
+}
+
+/** Solo se vuelve a dibujar si cambia ese producto (precio, existencias, foto). */
+const TarjetaProducto = memo(function TarjetaProducto({ product, onSelect }: { product: Producto; onSelect: (producto: Producto) => void }) {
+    const totalStock = existenciasDe(product)
+    const precio = Number(product.precio)
+
+    return (
+        <button
+            onClick={() => onSelect(product)}
+            title={`${product.codigo} - ${product.nombre}`}
+            className="group relative flex flex-col overflow-hidden rounded-xl border bg-card text-left shadow-xs transition-all duration-150 hover:-translate-y-0.5 hover:border-primary-line hover:shadow-lg focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/25 active:translate-y-0 active:scale-[0.98]"
+        >
+            <div className="relative aspect-[4/3] w-full overflow-hidden">
+                <ImagenProducto
+                    url={urlImagen(product.imagen ?? null)}
+                    nombre={product.nombre}
+                    familia={product.familia?.nombre}
+                />
+                <span
+                    className={cn(
+                        "cifra absolute right-2 top-2 rounded-full px-2 py-0.5 text-[10.5px] font-bold shadow-xs backdrop-blur",
+                        totalStock <= 0
+                            ? "bg-destructive text-white"
+                            : totalStock <= 5
+                                ? "bg-warning text-warning-foreground"
+                                : "bg-white/85 text-[#344054] dark:bg-black/50 dark:text-white"
+                    )}
+                    title={totalStock <= 0 ? "Sin stock" : totalStock <= 5 ? "Poco stock" : "En stock"}
+                >
+                    {totalStock <= 0 ? "Agotado" : `${totalStock.toLocaleString("es-CO")} und`}
+                </span>
+                <span className="absolute bottom-2 right-2 flex h-8 w-8 translate-y-1 items-center justify-center rounded-full bg-primary text-primary-foreground opacity-0 shadow-md transition-all group-hover:translate-y-0 group-hover:opacity-100">
+                    <Plus className="h-4 w-4" />
+                </span>
+            </div>
+
+            <div className="flex flex-1 flex-col gap-1 p-3">
+                <h3 className="line-clamp-2 min-h-[2.4em] text-[13px] font-semibold leading-[1.2]">
+                    {product.nombre}
+                </h3>
+                <p className="truncate font-mono text-[10.5px] text-muted-foreground">{product.codigo}</p>
+                <p className={cn(
+                    "cifra mt-auto pt-1 font-bold text-foreground transition-colors group-hover:text-primary",
+                    precio >= 1000000 ? "text-[14px]" : "text-[16px]"
+                )}>
+                    {formatoPeso.format(precio || 0)}
+                </p>
+            </div>
+        </button>
+    )
+})
+
+// Tonos para los productos sin foto: cada familia conserva el suyo
+const TONOS = [
+    "bg-[#eef3ff] text-[#1d4ed8] dark:bg-[#1d4ed8]/15 dark:text-[#7ea6ff]",
+    "bg-[#ecfdf3] text-[#067647] dark:bg-[#17b26a]/15 dark:text-[#47cd89]",
+    "bg-[#fffaeb] text-[#b54708] dark:bg-[#f79009]/15 dark:text-[#fdb022]",
+    "bg-[#fdf2fa] text-[#c11574] dark:bg-[#ee46bc]/15 dark:text-[#f670c7]",
+    "bg-[#f4f3ff] text-[#5925dc] dark:bg-[#7a5af8]/15 dark:text-[#9b8afb]",
+    "bg-[#ecfdff] text-[#0e7090] dark:bg-[#06aed4]/15 dark:text-[#22ccee]",
+]
+
+const tonoDe = (texto = "") => TONOS[texto.split("").reduce((suma, letra) => suma + letra.charCodeAt(0), 0) % TONOS.length]
+
+function ImagenProducto({ url, nombre, familia }: { url: string | null; nombre: string; familia?: string }) {
+    const [fallo, setFallo] = useState(false)
+
+    if (url && !fallo) {
+        return (
+            <img
+                src={url}
+                alt={nombre}
+                loading="lazy"
+                decoding="async"
+                onError={() => setFallo(true)}
+                className="h-full w-full bg-muted object-cover transition-transform duration-300 group-hover:scale-105"
+            />
+        )
+    }
+
+    const iniciales = nombre.replace(/[^A-Za-zÁÉÍÓÚÑáéíóúñ0-9 ]/g, "").split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]).join("").toUpperCase()
+
+    return (
+        <div className={cn("flex h-full w-full flex-col items-center justify-center gap-1", tonoDe(familia || nombre))}>
+            <span className="text-2xl font-bold tracking-tight opacity-90">{iniciales || <Package className="h-8 w-8" />}</span>
+            {familia && <span className="max-w-[85%] truncate text-[10px] font-semibold uppercase tracking-wider opacity-70">{familia}</span>}
         </div>
     )
 }

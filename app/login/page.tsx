@@ -5,8 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import apiClient from "@/app/api/apiClient";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Eye, EyeOff, AlertTriangle } from 'lucide-react';
+import { Eye, EyeOff, AlertTriangle, Mail, Lock, ArrowRight, ScanBarcode, FileCheck2, Boxes, Vault } from 'lucide-react';
 import clsx from 'clsx';
 
 export default function LoginPage() {
@@ -73,10 +72,10 @@ export default function LoginPage() {
 
     if (authLoading) {
         return (
-            <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-blue-50 to-blue-100">
-                <div className="text-center">
-                    <div className="animate-spin rounded-full h-24 w-24 border-b-4 border-primary mx-auto"></div>
-                    <p className="mt-4 text-gray-700 font-medium">Verificando autenticación...</p>
+            <div className="min-h-screen flex items-center justify-center bg-background">
+                <div className="flex flex-col items-center gap-4">
+                    <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-primary/20 border-t-primary" />
+                    <p className="text-sm font-medium text-muted-foreground">Verificando la sesión…</p>
                 </div>
             </div>
         );
@@ -85,75 +84,135 @@ export default function LoginPage() {
     const hasError = (field: keyof typeof formData) => touched[field] && !formData[field];
 
     return (
-        <div className="min-h-screen flex items-center justify-center bg-gray-100 dark:bg-gray-900 p-4">
-            <Card className="w-full max-w-md shadow-xl border rounded-2xl overflow-hidden">
-                <CardHeader className="text-center bg-gradient-to-r from-blue-500 to-indigo-500 text-white py-6">
-                    <div className="flex justify-center mb-4">
-                        <img
-                            src="https://app.portafolioerp.com/img/logo_contabilidad.png"
-                            alt="Logo Sistema POS"
-                            className="mx-auto w-20 h-20 rounded-full shadow-lg"
-                        />
+        <div className="grid min-h-screen bg-card lg:grid-cols-2">
+            {/* Lado de marca: el mismo del acceso de Portafolio Shop */}
+            <aside
+                className="relative hidden flex-col justify-between overflow-hidden p-12 text-white lg:flex"
+                style={{ background: "radial-gradient(1200px 600px at 100% 0%, #1d4ed8 0%, transparent 60%), radial-gradient(900px 500px at 0% 100%, #0e7490 0%, transparent 55%), #0c1322" }}
+            >
+                <div className="flex items-center gap-3">
+                    <img src="https://app.portafolioerp.com/img/logo_contabilidad.png" alt="" className="h-10 w-10 rounded-lg bg-white object-contain p-1" />
+                    <div className="leading-tight">
+                        <p className="text-[15px] font-semibold">Portafolio ERP</p>
+                        <p className="text-[11px] uppercase tracking-[0.08em] text-[#a3adbd]">Punto de venta</p>
                     </div>
-                    <CardTitle className="text-3xl font-bold">Sistema POS</CardTitle>
-                    <CardDescription className="text-blue-100 mt-1">Ingrese sus credenciales para continuar</CardDescription>
-                </CardHeader>
-                <CardContent className="p-8">
-                    <form onSubmit={handleSubmit} className="space-y-6">
+                </div>
+
+                <div className="max-w-md space-y-5">
+                    <h2 className="text-[32px] font-semibold leading-[1.15] tracking-[-0.02em]">Vende rápido. Todo queda en tu contabilidad.</h2>
+                    <p className="text-[15px] text-[#c3cad6]">Cada venta del POS sale facturada ante la DIAN, descuenta el inventario de tu bodega y queda contabilizada en el ERP.</p>
+                    <ul className="space-y-3 pt-2">
+                        {[
+                            { icono: ScanBarcode, texto: "Lector de códigos y atajos de teclado" },
+                            { icono: FileCheck2, texto: "Factura electrónica al cobrar" },
+                            { icono: Boxes, texto: "Inventario por bodega en tiempo real" },
+                            { icono: Vault, texto: "Apertura, retiros y cierre de caja" },
+                        ].map(({ icono: Icono, texto }) => (
+                            <li key={texto} className="flex items-center gap-3 text-[14.5px] text-[#dbe1ea]">
+                                <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/[0.07] ring-1 ring-white/10">
+                                    <Icono className="h-4 w-4 text-[#7ea6ff]" />
+                                </span>
+                                {texto}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+
+                <p className="text-xs text-[#6b7686]">© {new Date().getFullYear()} Portafolio ERP · Hecho en Colombia</p>
+            </aside>
+
+            {/* Formulario */}
+            <main className="flex items-center justify-center px-6 py-12">
+                <div className="w-full max-w-[380px]">
+                    <img src="https://app.portafolioerp.com/img/logo_contabilidad.png" alt="Portafolio ERP" className="mb-8 h-12 w-12 rounded-xl object-contain lg:hidden" />
+
+                    <h1 className="text-2xl font-semibold tracking-[-0.02em]">Entra al punto de venta</h1>
+                    <p className="mt-1.5 text-[14.5px] text-muted-foreground">Usa el mismo correo y contraseña de Portafolio ERP.</p>
+
+                    <form onSubmit={handleSubmit} className="mt-8 space-y-5" noValidate>
                         {error && (
-                            <div className="flex items-center gap-2 p-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-md animate-fadeIn">
-                                <AlertTriangle className="w-5 h-5" /> {error}
+                            <div className="flex items-start gap-2.5 rounded-lg border border-destructive-line bg-destructive-soft px-3 py-2.5 text-[13px] font-medium text-destructive" role="alert">
+                                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" /> {error}
                             </div>
                         )}
 
-                        <div className="relative">
-                            <Input
-                                type="email"
-                                name="email"
-                                placeholder="Correo electrónico"
-                                value={formData.email}
-                                onChange={handleChange}
-                                onBlur={handleBlur}
-                                disabled={loading}
-                                className={clsx('transition-all', hasError('email') && 'border-red-500')}
-                                required
-                            />
-                            {hasError('email') && <p className="text-xs text-red-500 mt-1">Ingrese su correo electrónico</p>}
+                        <div className="space-y-1.5">
+                            <label htmlFor="email" className="text-[13px] font-medium text-secondary-foreground">Correo electrónico</label>
+                            <div className="relative">
+                                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                                <Input
+                                    id="email"
+                                    type="email"
+                                    name="email"
+                                    autoComplete="username"
+                                    placeholder="tu@empresa.com"
+                                    value={formData.email}
+                                    onChange={handleChange}
+                                    onBlur={handleBlur}
+                                    disabled={loading}
+                                    autoFocus
+                                    className={clsx('h-11 pl-10', hasError('email') && 'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/15')}
+                                    required
+                                />
+                            </div>
+                            {hasError('email') && <p className="text-xs font-medium text-destructive">Escribe tu correo electrónico</p>}
                         </div>
 
-                        <div className="relative">
-                            <Input
-                                type={showPassword ? "text" : "password"}
-                                name="password"
-                                placeholder="Contraseña"
-                                value={formData.password}
-                                onChange={handleChange}
-                                onBlur={handleBlur}
-                                disabled={loading}
-                                className={clsx('pr-10 transition-all', hasError('password') && 'border-red-500')}
-                                required
-                            />
-                            <button
-                                type="button"
-                                onClick={() => setShowPassword(!showPassword)}
-                                className="absolute right-2 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-700 transition-colors"
-                                tabIndex={-1}
-                            >
-                                {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
-                            </button>
-                            {hasError('password') && <p className="text-xs text-red-500 mt-1">Ingrese su contraseña</p>}
+                        <div className="space-y-1.5">
+                            <label htmlFor="password" className="text-[13px] font-medium text-secondary-foreground">Contraseña</label>
+                            <div className="relative">
+                                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                                <Input
+                                    id="password"
+                                    type={showPassword ? "text" : "password"}
+                                    name="password"
+                                    autoComplete="current-password"
+                                    placeholder="Tu contraseña"
+                                    value={formData.password}
+                                    onChange={handleChange}
+                                    onBlur={handleBlur}
+                                    disabled={loading}
+                                    className={clsx('h-11 pl-10 pr-11', hasError('password') && 'border-destructive focus-visible:border-destructive focus-visible:ring-destructive/15')}
+                                    required
+                                />
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPassword(!showPassword)}
+                                    className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                                    title={showPassword ? "Ocultar contraseña" : "Ver contraseña"}
+                                    tabIndex={-1}
+                                >
+                                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                                </button>
+                            </div>
+                            {hasError('password') && <p className="text-xs font-medium text-destructive">Escribe tu contraseña</p>}
                         </div>
 
                         <Button
                             type="submit"
-                            className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 rounded-lg transition-all shadow-md hover:shadow-lg"
+                            size="lg"
+                            className="w-full"
                             disabled={loading || !formData.email || !formData.password}
                         >
-                            {loading ? 'Iniciando sesión...' : 'Ingresar al Sistema'}
+                            {loading ? (
+                                <>
+                                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/40 border-t-white" />
+                                    Entrando…
+                                </>
+                            ) : (
+                                <>
+                                    Entrar
+                                    <ArrowRight />
+                                </>
+                            )}
                         </Button>
                     </form>
-                </CardContent>
-            </Card>
+
+                    <p className="mt-8 text-center text-[13px] text-muted-foreground">
+                        Los usuarios, bodegas y permisos se administran en Portafolio ERP.
+                    </p>
+                </div>
+            </main>
         </div>
     );
 }
