@@ -9,6 +9,8 @@ echo "Ubicación: $PROJECT_ROOT"
 
 # 1. ACTUALIZACIÓN DE CÓDIGO
 echo "-> 1. Actualizando código fuente con Git pull..."
+# npm install reescribe los lockfiles en el servidor: sin esto, el siguiente pull choca con ellos
+git checkout -- package-lock.json yarn.lock 2>/dev/null
 if ! git pull; then
   echo "🚨 ERROR: Fallo al ejecutar git pull. Abortando despliegue."
   exit 1
