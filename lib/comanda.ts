@@ -69,21 +69,32 @@ export interface Estacion {
 	id?: number
 	nombre: string
 	familias: number[]
+	/** Recibe lo de las familias sin estación. Una sola por empresa. */
+	principal?: boolean
 }
 
 export interface ConfigEstaciones {
 	estaciones: Estacion[]
 	familias: { id: number; codigo: string; nombre: string }[]
 	puede_configurar: boolean
+	/** Semáforo: amarillo desde «aviso» minutos, rojo desde «demora». Un ERP sin actualizar no lo manda. */
+	tiempos?: Tiempos
 }
+
+export interface Tiempos { aviso: number; demora: number }
+
+export const TIEMPOS_POR_DEFECTO: Tiempos = { aviso: 10, demora: 20 }
 
 export async function leerEstaciones(): Promise<ConfigEstaciones> {
 	const { data } = await apiClient.get("/pos/comandas/estaciones", { sinAviso: true } as object)
 	return data.data
 }
 
-export async function guardarEstaciones(estaciones: Estacion[]): Promise<ConfigEstaciones> {
-	const { data } = await apiClient.put("/pos/comandas/estaciones", { estaciones: estaciones.map(e => ({ nombre: e.nombre.trim(), familias: e.familias })) })
+export async function guardarEstaciones(estaciones: Estacion[], tiempos?: Tiempos): Promise<ConfigEstaciones> {
+	const { data } = await apiClient.put("/pos/comandas/estaciones", {
+		estaciones: estaciones.map(e => ({ nombre: e.nombre.trim(), familias: e.familias, principal: !!e.principal })),
+		...(tiempos ? { tiempos } : {}),
+	})
 	return data.data
 }
 

@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { ArrowLeft, Bell, BellOff, ChefHat, Clock, Printer, RotateCcw, Settings2, Undo2 } from "lucide-react"
+import { AlarmClock, ArrowLeft, Bell, BellOff, ChefHat, Clock, Printer, RotateCcw, Settings2, Undo2 } from "lucide-react"
 import { EditorEstaciones } from "@/components/editor-estaciones"
 import apiClient from "@/app/api/apiClient"
 import ProtectedRoute from "@/components/sistem/ProtectedRoute"
@@ -18,6 +18,7 @@ import {
 	leerPreferencias,
 	sinCodigo,
 	sonarComanda,
+	TIEMPOS_POR_DEFECTO,
 	type Comanda,
 	type ConfigEstaciones,
 	type EstadoComanda,
@@ -25,10 +26,6 @@ import {
 } from "@/lib/comanda"
 import { avisar } from "@/lib/avisar"
 import { cn } from "@/lib/utils"
-
-/** A partir de cuántos minutos una comanda se marca como demorada. */
-const AVISO_MIN = 10
-const DEMORA_MIN = 20
 
 const COLUMNAS: { estado: EstadoComanda; titulo: string; accion: string }[] = [
 	{ estado: 0, titulo: "Nuevas", accion: "Empezar" },
@@ -135,6 +132,19 @@ function PantallaComanda() {
 	}
 
 	const mias = comandas.filter(c => leCorresponde(c, preferencias.tipos, estacionesElegidas))
+
+	// Semáforo: los minutos los define la empresa. Al ponerse roja una comanda suena una vez
+	const tiempos = config?.tiempos ?? TIEMPOS_POR_DEFECTO
+	const minutosDe = (c: Comanda) => Math.max(0, Math.floor((ahora - new Date(c.creada).getTime()) / 60000))
+	const atrasadas = mias.filter(c => c.estado < 2 && minutosDe(c) >= tiempos.demora)
+	const [avisadas] = useState(() => new Set<number>())
+	const idsAtrasadas = atrasadas.map(c => c.id).join(",")
+	useEffect(() => {
+		const nuevas = atrasadas.filter(c => !avisadas.has(c.id))
+		nuevas.forEach(c => avisadas.add(c.id))
+		if (nuevas.length && preferencias.sonido) sonarComanda()
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [idsAtrasadas])
 	const entregadas = mias.filter(c => c.estado === 3).sort((a, b) => b.actualizada.localeCompare(a.actualizada)).slice(0, 8)
 
 	const alternarTipo = (id: number) => {
@@ -178,8 +188,14 @@ function PantallaComanda() {
 				)}
 
 				<div className="ml-auto flex items-center gap-2">
+					{atrasadas.length > 0 && (
+						<span className="cifra flex h-9 items-center gap-1.5 rounded-lg bg-destructive px-2.5 text-[12.5px] font-bold text-white" title={`Llevan ${tiempos.demora} minutos o más sin estar listas`}>
+							<AlarmClock className="h-4 w-4" />
+							{atrasadas.length} {atrasadas.length === 1 ? "atrasada" : "atrasadas"}
+						</span>
+					)}
 					{config?.puede_configurar && (
-						<Interruptor activo={false} onClick={() => setEditando(true)} titulo="Configurar las estaciones de la empresa (Bar, Cocina…)">
+						<Interruptor activo={false} onClick={() => setEditando(true)} titulo="Configurar las estaciones (Bar, Cocina…) y el semáforo de tiempo">
 							<Settings2 className="h-4 w-4" />
 							<span className="hidden md:inline">Estaciones</span>
 						</Interruptor>
@@ -238,6 +254,7 @@ function PantallaComanda() {
 										comanda={comanda}
 										verEstacion={estacionesElegidas.length !== 1}
 										ahora={ahora}
+										tiempos={tiempos}
 										accion={columna.accion}
 										onAvanzar={() => mover(comanda, (comanda.estado + 1) as EstadoComanda)}
 										onVolver={comanda.estado > 0 ? () => mover(comanda, (comanda.estado - 1) as EstadoComanda) : undefined}
@@ -274,8 +291,9 @@ function PantallaComanda() {
 	)
 }
 
-function Tarjeta({ comanda, verEstacion, ahora, accion, onAvanzar, onVolver }: {
+function Tarjeta({ comanda, verEstacion, ahora, tiempos, accion, onAvanzar, onVolver }: {
 	comanda: Comanda
+	tiempos: { aviso: number; demora: number }
 	/** La pantalla atiende varias estaciones: cada tarjeta dice de cuál es. */
 	verEstacion: boolean
 	ahora: number
@@ -284,7 +302,7 @@ function Tarjeta({ comanda, verEstacion, ahora, accion, onAvanzar, onVolver }: {
 	onVolver?: () => void
 }) {
 	const minutos = Math.max(0, Math.floor((ahora - new Date(comanda.creada).getTime()) / 60000))
-	const demora = comanda.estado < 2 && minutos >= DEMORA_MIN ? "alta" : comanda.estado < 2 && minutos >= AVISO_MIN ? "media" : null
+	const demora = comanda.estado < 2 && minutos >= tiempos.demora ? "alta" : comanda.estado < 2 && minutos >= tiempos.aviso ? "media" : null
 	const hora = new Date(comanda.creada).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })
 
 	return (

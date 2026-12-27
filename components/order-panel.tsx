@@ -65,8 +65,8 @@ interface OrderPanelProps {
     currentOrder: Order | null
     onCompleteOrder: () => void
     onNewOrder: () => void
-    onUpdateQuantity: (productId: number, newQuantity: number) => void
-    onRemoveProduct: (productId: number) => void
+    onUpdateQuantity: (consecutivo: number, newQuantity: number) => void
+    onRemoveProduct: (consecutivo: number) => void
     onCancelOrder: () => void
     onUpdateProduct?: (updatedProduct: OrderItem) => void
     onUpdateCliente?: (cliente: Cliente | null) => void
@@ -695,7 +695,7 @@ function PanelDelPedido({
                                             <div className="mt-2 flex items-center justify-between">
                                                 <div className="flex items-center rounded-lg border bg-card shadow-xs">
                                                     <button
-                                                        onClick={() => onUpdateQuantity(item.id_producto, item.cantidad - 1)}
+                                                        onClick={() => onUpdateQuantity(item.consecutivo, item.cantidad - 1)}
                                                         className="flex h-8 w-8 items-center justify-center rounded-l-lg text-muted-foreground transition-colors hover:bg-destructive-soft hover:text-destructive"
                                                         title={item.cantidad <= 1 ? "Quitar" : "Uno menos (−)"}
                                                     >
@@ -705,7 +705,7 @@ function PanelDelPedido({
                                                         {item.cantidad}
                                                     </span>
                                                     <button
-                                                        onClick={() => onUpdateQuantity(item.id_producto, item.cantidad + 1)}
+                                                        onClick={() => onUpdateQuantity(item.consecutivo, item.cantidad + 1)}
                                                         className="flex h-8 w-8 items-center justify-center rounded-r-lg text-muted-foreground transition-colors hover:bg-success-soft hover:text-success"
                                                         title="Uno más (+)"
                                                     >
@@ -720,7 +720,7 @@ function PanelDelPedido({
                                                     <Button
                                                         variant="ghost"
                                                         size="icon-sm"
-                                                        onClick={() => onRemoveProduct(item.id_producto)}
+                                                        onClick={() => onRemoveProduct(item.consecutivo)}
                                                         className="hover:bg-destructive-soft hover:text-destructive"
                                                         title="Quitar del pedido"
                                                     >

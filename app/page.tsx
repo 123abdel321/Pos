@@ -23,6 +23,9 @@ import { pedirAutorizacion } from '@/lib/autorizacion'
 import { AutorizacionHost } from '@/components/autorizacion-host'
 import { DividirCuentaModal, type LineaADividir } from '@/components/dividir-cuenta-modal'
 import { BalanzaModal } from '@/components/balanza-modal'
+import { ModificadoresModal } from '@/components/modificadores-modal'
+import { EditorModificadores } from '@/components/editor-modificadores'
+import { gruposDeFamilia, leerModificadores, modificadoresGuardados, paraProducto, type Eleccion, type GrupoModificador } from '@/lib/modificadores'
 import { ponerConfigBalanza, type ConfigBalanza } from '@/lib/balanza'
 import { abrirPantallaCliente, enviarAlCliente, escucharCliente } from '@/lib/pantalla-cliente'
 import { useVentasSinConexion } from '@/hooks/useVentasSinConexion'
@@ -48,6 +51,7 @@ import {
 	Keyboard,
 	Check,
 	Scale,
+	SlidersHorizontal,
 	MonitorSmartphone,
 } from "lucide-react"
 import { useAuth } from "@/contexts/AuthContext"
@@ -77,6 +81,7 @@ export interface Product {
 	precio: string
 	inventarios: Array<{ cantidad: string }>
 	familia: {
+		id?: number
 		nombre: string
 		cuenta_venta_descuento?: {
 			id: number
@@ -267,7 +272,18 @@ function POSContent() {
 	const [verCaja, setVerCaja] = useState<'normal' | 'cobrar' | null>(null)
 	// null cerrada, 0 para buscar la factura, o el id de la factura
 	const [devolucion, setDevolucion] = useState<number | null>(null)
+	/** Consecutivo de la última línea tocada: las teclas + y − le cambian la cantidad. */
 	const ultimoProducto = useRef<number | null>(null)
+	// Modificadores de la empresa (término, sin…, adiciones). Lo guardado sirve sin internet
+	const [modificadores, setModificadores] = useState<GrupoModificador[]>([])
+	const [eligiendo, setEligiendo] = useState<{ product: Product; quantity: number; grupos: GrupoModificador[] } | null>(null)
+	const cargarModificadores = useCallback(() => {
+		leerModificadores().then(c => setModificadores(c.grupos)).catch(() => {})
+	}, [])
+	useEffect(() => {
+		setModificadores(modificadoresGuardados())
+		cargarModificadores()
+	}, [cargarModificadores])
 	const [loadingOrderId, setLoadingOrderId] = useState<string | null>(null)
 	const [selectedCliente, setSelectedCliente] = useState<Cliente | null>(null)
 	const [selectedLocation, setSelectedLocation] = useState<Ubicacion | null>(null);
@@ -731,25 +747,56 @@ function POSContent() {
 		if (order) guardarPedido(calcularTotales({ ...order, productos }, ivaIncluido));
 	};
 
+	/** Agregar desde el catálogo o el lector. Si la familia tiene modificadores, primero se pregunta. */
 	const addProductToOrder = (product: Product, quantity = 1) => {
+		const grupos = gruposDeFamilia(modificadores, product.familia?.id);
+		if (grupos.length) {
+			if (currentOrderRef.current && currentOrderRef.current.estado !== 'pendiente') { pedidoEditable(); return; }
+			setEligiendo({ product, quantity, grupos });
+			return;
+		}
+		agregarLineas([{ product, quantity, concepto: "" }]);
+	};
+
+	const alElegirModificadores = (eleccion: Eleccion) => {
+		if (!eligiendo) return;
+		const { product, quantity } = eligiendo;
+		setEligiendo(null);
+		agregarLineas([
+			{ product, quantity, concepto: eleccion.observacion },
+			// Cada adición va en su línea, con su precio e impuestos, y dice a qué producto pertenece
+			...eleccion.adiciones.map(adicion => ({ product: adicion, quantity, concepto: paraProducto(product.nombre) })),
+		]);
+	};
+
+	/** Suma a la línea del mismo producto con la misma observación, o abre una línea nueva. */
+	const agregarLineas = (lineas: { product: Product; quantity: number; concepto: string }[]) => {
 		if (!currentOrderRef.current) {
 			createNewOrder(selectedLocation, selectedCliente || clienteDefecto, selectedBodega || bodegaDefecto);
 		}
 
 		const order = pedidoEditable();
 		if (!order) return;
-		ultimoProducto.current = product.id;
 
+		let productos = order.productos;
+		lineas.forEach(({ product, quantity, concepto }, i) => {
+			const existente = productos.find(item => item.id_producto === product.id && (item.concepto ?? "") === concepto);
+			if (existente) {
+				if (i === 0) ultimoProducto.current = existente.consecutivo;
+				productos = productos.map(item => item === existente ? calcularLinea({ ...item, cantidad: item.cantidad + quantity }, ivaIncluido) : item);
+				return;
+			}
+			const consecutivo = Math.max(0, ...productos.map(p => p.consecutivo)) + 1;
+			if (i === 0) ultimoProducto.current = consecutivo;
+			productos = [...productos, nuevaLinea(product, quantity, concepto, consecutivo)];
+		});
+		cambiarProductos(productos);
+	};
+
+	const nuevaLinea = (product: Product, quantity: number, concepto: string, consecutivo: number): OrderItem => {
 		const familia = product.familia;
-		const existente = order.productos.find(item => item.id_producto === product.id);
-
-		if (existente) {
-			updateProductQuantity(product.id, existente.cantidad + quantity);
-			return;
-		}
-
-		cambiarProductos([...order.productos, calcularLinea({
-			consecutivo: Math.max(0, ...order.productos.map(p => p.consecutivo)) + 1,
+		return calcularLinea({
+			consecutivo,
 			id_producto: product.id,
 			nombre: `${product.codigo} - ${product.nombre}`,
 			cantidad: quantity,
@@ -762,26 +809,27 @@ function POSContent() {
 			retencion_porcentaje: 0,
 			retencion_valor: 0,
 			total: 0,
-			concepto: "",
+			concepto,
 			id_cuenta_venta_iva: familia?.cuenta_venta_iva?.id ?? null,
 			id_cuenta_venta_descuento: familia?.cuenta_venta_descuento?.id ?? null,
 			id_cuenta_venta_retencion: familia?.cuenta_venta_retencion?.id ?? null,
-		}, ivaIncluido)]);
+		}, ivaIncluido);
 	};
 
-	const updateProductQuantity = (productId: number, cantidad: number) => {
+	/** Por consecutivo: el mismo producto puede estar en varias líneas (con y sin cebolla). */
+	const updateProductQuantity = (consecutivo: number, cantidad: number) => {
 		if (cantidad <= 0) {
-			removeProductFromOrder(productId);
+			removeProductFromOrder(consecutivo);
 			return;
 		}
 
 		cambiarProductos((currentOrderRef.current?.productos ?? []).map(item =>
-			item.id_producto === productId ? calcularLinea({ ...item, cantidad }, ivaIncluido) : item
+			item.consecutivo === consecutivo ? calcularLinea({ ...item, cantidad }, ivaIncluido) : item
 		));
 	};
 
-	const removeProductFromOrder = (productId: number) => {
-		cambiarProductos((currentOrderRef.current?.productos ?? []).filter(item => item.id_producto !== productId));
+	const removeProductFromOrder = (consecutivo: number) => {
+		cambiarProductos((currentOrderRef.current?.productos ?? []).filter(item => item.consecutivo !== consecutivo));
 	};
 
 	const updateProductInOrder = (producto: OrderItem) => {
@@ -1058,9 +1106,9 @@ function POSContent() {
 		},
 		onCantidad: cambio => {
 			const productos = currentOrderRef.current?.productos ?? [];
-			const item = productos.find(p => p.id_producto === ultimoProducto.current) ?? productos[productos.length - 1];
+			const item = productos.find(p => p.consecutivo === ultimoProducto.current) ?? productos[productos.length - 1];
 			// Para quitarlo está el botón: aquí no se baja de 1
-			if (item && item.cantidad + cambio >= 1) updateProductQuantity(item.id_producto, item.cantidad + cambio);
+			if (item && item.cantidad + cambio >= 1) updateProductQuantity(item.consecutivo, item.cantidad + cambio);
 		},
 	})
 
@@ -1114,6 +1162,7 @@ function POSContent() {
 
 	/** Manda a preparar lo nuevo del pedido actual. Primero se asegura de que el ERP tenga lo último. */
 	const [verBalanza, setVerBalanza] = useState(false);
+	const [verModificadores, setVerModificadores] = useState(false);
 
 	// Pantalla para el cliente: lo que se le muestra en el segundo monitor
 	const mostrarAlCliente = useCallback(() => {
@@ -1428,6 +1477,11 @@ function POSContent() {
 							<Scale />
 							Etiquetas de balanza
 							{validationConfig.balanza?.activa && <Check className="ml-auto" />}
+						</DropdownMenuItem>
+						<DropdownMenuItem onClick={() => setVerModificadores(true)}>
+							<SlidersHorizontal />
+							Modificadores
+							{modificadores.length > 0 && <Check className="ml-auto" />}
 						</DropdownMenuItem>
 					</>
 				)}
@@ -1747,6 +1801,23 @@ function POSContent() {
 						setVerBalanza(false);
 					}}
 					onClose={() => setVerBalanza(false)}
+				/>
+			)}
+			{eligiendo && (
+				<ModificadoresModal
+					producto={eligiendo.product.nombre}
+					cantidad={eligiendo.quantity}
+					grupos={eligiendo.grupos}
+					onConfirmar={alElegirModificadores}
+					onClose={() => setEligiendo(null)}
+				/>
+			)}
+			{verModificadores && (
+				<EditorModificadores
+					empresaId={empresa?.id ?? null}
+					bodegaId={selectedBodega?.id ?? null}
+					onGuardado={() => { setVerModificadores(false); cargarModificadores(); }}
+					onClose={() => setVerModificadores(false)}
 				/>
 			)}
 			{dividiendo && (
