@@ -163,14 +163,15 @@ function PantallaComanda() {
 					<div>
 						<h1 className="text-[16px] font-semibold leading-tight">Comanda</h1>
 						<p className="text-xs text-muted-foreground">
-							{estacionesElegidas.length ? `${estacionesElegidas.map(e => e || "Sin estación").join(", ")} · ` : ""}
-							{preferencias.tipos.length ? `Atiende: ${tipos.filter(t => preferencias.tipos.includes(t.id)).map(t => t.nombre).join(", ")}` : "Todas las ubicaciones"}
+							{estaciones.length ? (estacionesElegidas.length ? `Prepara: ${estacionesElegidas.map(e => e || "Sin estación").join(", ")}` : "Prepara: todo") + " · " : ""}
+							{preferencias.tipos.length ? `Pedidos de: ${tipos.filter(t => preferencias.tipos.includes(t.id)).map(t => t.nombre).join(", ")}` : "Pedidos de: todas las ubicaciones"}
 						</p>
 					</div>
 				</div>
 
 				{estaciones.length > 0 && (
-					<div className="sin-barra flex items-center gap-1.5 overflow-x-auto border-r pr-3" title="Qué estaciones atiende esta pantalla. Ninguna marcada = todas">
+					<div className="sin-barra flex items-center gap-1.5 overflow-x-auto border-r pr-3" title="Qué prepara esta pantalla, según la familia de cada producto. Ninguna marcada = todo">
+						<span className="shrink-0 text-[12px] font-semibold text-muted-foreground">Prepara</span>
 						{estaciones.map(nombre => (
 							<Chip key={nombre || "-"} activo={estacionesElegidas.includes(nombre)} onClick={() => alternarEstacion(nombre)}>
 								{nombre || "Sin estación"}
@@ -180,7 +181,8 @@ function PantallaComanda() {
 				)}
 
 				{tipos.length > 1 && (
-					<div className="sin-barra flex gap-1.5 overflow-x-auto" title="Qué ubicaciones atiende esta pantalla. Ninguna marcada = todas">
+					<div className="sin-barra flex items-center gap-1.5 overflow-x-auto" title="De dónde son los pedidos que ve esta pantalla: dónde está el cliente, no dónde se prepara. Ninguna marcada = todas">
+						<span className="shrink-0 text-[12px] font-semibold text-muted-foreground">Pedidos de</span>
 						{tipos.map(t => (
 							<Chip key={t.id} activo={preferencias.tipos.includes(t.id)} onClick={() => alternarTipo(t.id)}>{t.nombre}</Chip>
 						))}
@@ -222,6 +224,22 @@ function PantallaComanda() {
 					</Interruptor>
 				</div>
 			</header>
+
+			{config && config.estaciones.length === 0 && (
+				<div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-primary-line bg-primary-soft px-5 py-2.5 text-[13px]">
+					<p className="min-w-0 flex-1 text-foreground">
+						<b>Todavía no hay estaciones:</b> todo llega junto a todas las pantallas.
+						{config.puede_configurar
+							? " Crea Cocina, Bar… y elige qué familias prepara cada una, para que la cerveza vaya al bar y la bandeja a la cocina."
+							: " Pídele a un administrador que las configure desde esta pantalla."}
+					</p>
+					{config.puede_configurar && (
+						<button onClick={() => setEditando(true)} className="flex h-9 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-[13px] font-bold text-primary-foreground hover:bg-primary/90">
+							<Settings2 className="h-4 w-4" /> Configurar estaciones
+						</button>
+					)}
+				</div>
+			)}
 
 			{canal !== "privado" && empresa && (
 				<p className="shrink-0 border-b border-warning-line bg-warning-soft px-5 py-2 text-[12.5px] font-medium text-warning">
