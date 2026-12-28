@@ -281,7 +281,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
                     </button>
                     <div className="h-6 w-px bg-border" />
                     <div className="min-w-0 flex-1">
-                        <DialogTitle className="text-[15px] font-semibold leading-tight">Cobrar</DialogTitle>
+                        <DialogTitle className="text-[15px] font-semibold leading-tight">Cerrar venta</DialogTitle>
                         <DialogDescription className="truncate text-xs">
                             {[nombreDePedido(order), order.id_backend && `Pedido #${order.id_backend}`, `${unidades} ${unidades === 1 ? "unidad" : "unidades"}`].filter(Boolean).join(" · ")}
                         </DialogDescription>

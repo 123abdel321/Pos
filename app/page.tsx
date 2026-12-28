@@ -1399,7 +1399,7 @@ function POSContent() {
 		<div className="grid gap-1 p-1 text-[13px]">
 			{[
 				["F2", "Buscar producto"],
-				["F4", "Cobrar"],
+				["F4", "Cerrar venta"],
 				["F8", "Pedido nuevo"],
 				["Alt+1…9", "Ir al pedido abierto"],
 				...(usaComanda ? [["F7", "Enviar a cocina"]] : []),

@@ -481,7 +481,7 @@ function PanelDelPedido({
                                 disabled={currentOrder.productos.length === 0 || isMissingRequirements}
                                 size="icon"
                                 className="h-12 w-12 rounded-xl"
-                                title={isMissingRequirements ? "Elige cliente y bodega" : "Cobrar (F4)"}
+                                title={isMissingRequirements ? "Elige cliente y bodega" : "Cerrar venta (F4)"}
                             >
                                 <CreditCard className="!size-5" />
                             </Button>
@@ -830,13 +830,13 @@ function PanelDelPedido({
                                         isMissingRequirements
                                             ? "Elige cliente y bodega para continuar"
                                             : currentOrder.productos.length === 0
-                                                ? "Agrega productos para cobrar"
-                                                : "Cobrar (F4)"
+                                                ? "Agrega productos para cerrar la venta"
+                                                : "Cerrar venta (F4)"
                                     }
                                 >
                                     <span className="flex items-center gap-2.5">
                                         <CreditCard className="!size-5" />
-                                        Cobrar
+                                        Cerrar venta
                                     </span>
                                     <span className="flex items-center gap-3">
                                         <span className="cifra">{formatPrice(currentOrder.total)}</span>

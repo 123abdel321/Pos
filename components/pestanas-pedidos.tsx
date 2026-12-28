@@ -81,6 +81,7 @@ function Pestanas({ pedidos, idActual, cargandoId, pendienteDeEnvio, onElegir, o
 							<span className="min-w-0 flex-1">
 								<span className={cn("block truncate text-[13px] font-semibold leading-tight", activa && "text-foreground")}>
 									{nombreDePedido(order)}
+									{order.id_backend && <span className="cifra ml-1 font-medium text-muted-foreground">#{order.id_backend}</span>}
 								</span>
 								<span className="cifra block truncate text-[11px] leading-tight text-muted-foreground">
 									{cargando ? "Abriendo…" : listo ? <span className="font-semibold text-success">Listo para entregar</span> : <>{unidades ? `${formatoPeso(order.total)} · ` : "Vacío · "}{haceCuanto(order.fecha, ahora)}</>}
