@@ -102,9 +102,12 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
     // Lo primero que se teclea reemplaza el valor sugerido
     const tecleado = useRef(false)
 
+    // La propina es voluntaria: por defecto sin propina, y el cliente decide si la paga
     const sugerida = porcentajePropina && porcentajePropina > 0 ? Math.round(order.total * porcentajePropina / 100) : 0
-    const [propinaAmount, setPropinaAmount] = useState<number>(sugerida)
-    useEffect(() => { setPropinaAmount(sugerida) }, [sugerida])
+    const [conPropina, setConPropina] = useState(false)
+    const [valorPropina, setValorPropina] = useState<number>(sugerida)
+    useEffect(() => { setValorPropina(sugerida) }, [sugerida])
+    const propinaAmount = conPropina ? valorPropina : 0
 
     const totalConPropina = order.total + propinaAmount
     const totalPaid = useMemo(() => payments.reduce((sum, p) => sum + p.valor, 0), [payments])
@@ -318,31 +321,35 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
                                 <Fila etiqueta="Subtotal" valor={formatCOP(order.subtotal)} />
                                 {order.iva > 0 && <Fila etiqueta="IVA" valor={formatCOP(order.iva)} />}
                                 {order.retencion > 0 && <Fila etiqueta="Retención" valor={`−${formatCOP(order.retencion)}`} />}
-                                {!!porcentajePropina && porcentajePropina > 0 && (
-                                    <div className="flex items-center justify-between gap-3 text-muted-foreground">
-                                        <dt className="flex items-center gap-1.5"><HandCoins className="h-3.5 w-3.5" />Propina</dt>
-                                        <dd className="flex items-center gap-1">
-                                            <button
-                                                onClick={() => setPropinaAmount(propinaAmount ? 0 : sugerida)}
-                                                className="rounded-md border bg-card px-1.5 py-0.5 text-[11px] font-semibold text-muted-foreground hover:text-foreground"
-                                                title={propinaAmount ? "Quitar la propina" : `Poner la sugerida (${porcentajePropina}%)`}
-                                            >
-                                                {propinaAmount ? "Quitar" : `${porcentajePropina}%`}
-                                            </button>
+                                {propinaAmount > 0 && <Fila etiqueta="Propina" valor={formatCOP(propinaAmount)} />}
+                            </dl>
+
+                            {sugerida > 0 && (
+                                <div className="mt-3">
+                                    <p className="mb-1.5 flex items-center gap-1.5 text-[12px] font-semibold text-muted-foreground">
+                                        <HandCoins className="h-3.5 w-3.5" /> Propina voluntaria: ¿el cliente la paga?
+                                    </p>
+                                    <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Propina">
+                                        <OpcionPropina activa={!conPropina} onClick={() => setConPropina(false)} titulo="Sin propina" valor={formatCOP(order.total)} />
+                                        <OpcionPropina activa={conPropina} onClick={() => setConPropina(true)} titulo={`Con propina ${porcentajePropina}%`} valor={formatCOP(order.total + valorPropina)} />
+                                    </div>
+                                    {conPropina && (
+                                        <label className="mt-2 flex items-center justify-between gap-3 text-[12.5px] text-muted-foreground">
+                                            Valor de la propina
                                             <span className="relative">
                                                 <span className="absolute left-2 top-1/2 -translate-y-1/2 text-[12px] text-muted-foreground">$</span>
                                                 <input
                                                     inputMode="numeric"
-                                                    value={propinaAmount ? miles(propinaAmount) : ""}
-                                                    onChange={e => setPropinaAmount(Number(e.target.value.replace(/\D/g, "")) || 0)}
+                                                    value={valorPropina ? miles(valorPropina) : ""}
+                                                    onChange={e => setValorPropina(Number(e.target.value.replace(/\D/g, "")) || 0)}
                                                     placeholder="0"
-                                                    className="cifra h-7 w-[104px] rounded-md border bg-card pl-5 pr-2 text-right text-[13px] font-semibold text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
+                                                    className="cifra h-8 w-[120px] rounded-md border bg-card pl-5 pr-2 text-right text-[13px] font-semibold text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
                                                 />
                                             </span>
-                                        </dd>
-                                    </div>
-                                )}
-                            </dl>
+                                        </label>
+                                    )}
+                                </div>
+                            )}
                             <div className="mt-3 flex items-end justify-between border-t border-dashed pt-3">
                                 <span className="text-[13px] font-semibold text-muted-foreground">Total a cobrar</span>
                                 <span className="cifra text-[26px] font-bold leading-none tracking-[-0.02em]">{formatCOP(totalConPropina)}</span>
@@ -590,5 +597,23 @@ function Teclado({ onTecla }: { onTecla: (tecla: string) => void }) {
                 </button>
             ))}
         </div>
+    )
+}
+
+function OpcionPropina({ activa, onClick, titulo, valor }: { activa: boolean; onClick: () => void; titulo: string; valor: string }) {
+    return (
+        <button
+            type="button"
+            role="radio"
+            aria-checked={activa}
+            onClick={onClick}
+            className={cn(
+                "rounded-xl border px-3 py-2 text-left transition-colors",
+                activa ? "border-primary bg-primary-soft ring-1 ring-primary" : "border-border bg-card hover:border-primary"
+            )}
+        >
+            <span className={cn("block text-[12px] font-semibold", activa ? "text-primary" : "text-muted-foreground")}>{titulo}</span>
+            <span className="cifra block text-[15px] font-bold text-foreground">{valor}</span>
+        </button>
     )
 }
