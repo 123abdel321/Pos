@@ -12,8 +12,9 @@ export interface LineaCliente {
 export type MensajeCliente =
     | { tipo: "empresa"; nombre: string; logo: string | null }
     | { tipo: "pedido"; nombre: string; productos: LineaCliente[]; subtotal: number; iva: number; descuento: number; total: number }
-    | { tipo: "cobro"; total: number; recibido: number; cambio: number }
-    | { tipo: "libre" }
+    | { tipo: "cobro"; total: number; recibido: number; cambio: number; factura?: string | null; propina?: number; productos?: LineaCliente[] }
+    /** Sin pedido a la vista. «ya»: la caja tocó «Nueva venta», se quita el «Gracias» sin esperar. */
+    | { tipo: "libre"; ya?: boolean }
     /** La pantalla recién abierta pide lo que se está mostrando. */
     | { tipo: "hola" }
 

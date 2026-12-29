@@ -9,7 +9,7 @@ const pesos = (valor: number) => `$${Math.round(valor).toLocaleString("es-CO")}`
 const cantidad = (valor: number) => valor.toLocaleString("es-CO", { maximumFractionDigits: 3 })
 
 /** Cuánto se queda el «Gracias» si la caja no empieza otro pedido con productos. */
-const GRACIAS_MS = 8000
+const GRACIAS_MS = 30000
 
 type Pedido = Extract<MensajeCliente, { tipo: "pedido" }>
 type Cobro = Extract<MensajeCliente, { tipo: "cobro" }>
@@ -42,7 +42,8 @@ export default function PantallaCliente() {
                 setCobro(null)
                 setPedido(mensaje.productos.length ? mensaje : null)
             }
-            if (mensaje.tipo === "libre" && Date.now() >= hastaCuando.current) {
+            if (mensaje.tipo === "libre" && (mensaje.ya || Date.now() >= hastaCuando.current)) {
+                hastaCuando.current = 0
                 setCobro(null)
                 setPedido(null)
             }
@@ -85,14 +86,42 @@ export default function PantallaCliente() {
             </button>
 
             {cobro ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-6 bg-success-soft p-10 text-center animate-in fade-in duration-300">
-                    {marca}
-                    <p className="text-[56px] font-bold leading-none tracking-[-0.03em] text-success">¡Gracias por su compra!</p>
-                    <div className="mt-4 grid grid-cols-3 gap-6 text-left">
-                        <Dato titulo="Total" valor={pesos(cobro.total)} />
-                        <Dato titulo="Recibido" valor={pesos(cobro.recibido)} />
-                        <Dato titulo="Su cambio" valor={pesos(Math.max(0, cobro.cambio))} fuerte />
+                <div className={cn("grid min-h-0 flex-1 animate-in fade-in duration-300", cobro.productos?.length && "grid-cols-[1fr_minmax(340px,38%)]")}>
+                    <div className="flex flex-col items-center justify-center gap-6 bg-success-soft p-10 text-center">
+                        {marca}
+                        <p className="text-[56px] font-bold leading-none tracking-[-0.03em] text-success">¡Gracias por su compra!</p>
+                        <div className="mt-4 grid grid-cols-3 gap-6 text-left">
+                            <Dato titulo="Total" valor={pesos(cobro.total)} />
+                            <Dato titulo="Recibido" valor={pesos(cobro.recibido)} />
+                            <Dato titulo="Su cambio" valor={pesos(Math.max(0, cobro.cambio))} fuerte />
+                        </div>
                     </div>
+                    {/* La factura, para que el cliente la revise */}
+                    {!!cobro.productos?.length && (
+                        <aside className="flex min-h-0 flex-col border-l bg-card">
+                            <div className="border-b px-8 py-5">
+                                <p className="text-[15px] font-semibold text-muted-foreground">Factura</p>
+                                <p className="text-[30px] font-bold tracking-[-0.02em]">{cobro.factura ?? "—"}</p>
+                            </div>
+                            <div className="min-h-0 flex-1 overflow-y-auto px-8 py-2">
+                                {cobro.productos.map((p, i) => (
+                                    <div key={`${p.nombre}-${i}`} className="flex items-baseline justify-between gap-4 border-b border-dashed py-3">
+                                        <span className="min-w-0 text-[19px] leading-tight">
+                                            <span className="cifra mr-2 font-bold text-muted-foreground">{cantidad(p.cantidad)} ×</span>{p.nombre}
+                                        </span>
+                                        <span className="cifra shrink-0 text-[19px] font-semibold">{pesos(p.total)}</span>
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="space-y-2 border-t bg-surface-2 px-8 py-5">
+                                {!!cobro.propina && <Fila texto="Propina" valor={cobro.propina} />}
+                                <div className="flex items-baseline justify-between">
+                                    <span className="text-[20px] font-semibold">Total</span>
+                                    <span className="cifra text-[36px] font-bold">{pesos(cobro.total)}</span>
+                                </div>
+                            </div>
+                        </aside>
+                    )}
                 </div>
             ) : pedido ? (
                 <div className="grid min-h-0 flex-1 grid-cols-[1fr_minmax(340px,38%)]">

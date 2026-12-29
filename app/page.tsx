@@ -31,8 +31,8 @@ import { abrirPantallaCliente, enviarAlCliente, escucharCliente } from '@/lib/pa
 import { useVentasSinConexion } from '@/hooks/useVentasSinConexion'
 import { imprimirReciboProvisional } from '@/lib/recibo-provisional'
 import { VentasPorFacturar } from '@/components/ventas-por-facturar'
-import { abrirImpresion } from '@/lib/imprimir'
-import { aPedido, calcularLinea, calcularTotales, formatoPeso as formatoPesoCorto, totalesDelErp } from '@/lib/pedidos'
+import { VentaCerrada, type DatosVentaCerrada } from '@/components/venta-cerrada'
+import { aPedido, calcularLinea, calcularTotales, formatoPeso as formatoPesoCorto, nombreDePedido, totalesDelErp } from '@/lib/pedidos'
 import {
 	Sun,
 	Moon,
@@ -1039,15 +1039,34 @@ function POSContent() {
 			activarPedido(null);
 			if (clienteDefecto) setSelectedCliente(clienteDefecto);
 
+			const propina = paymentData.propina || 0;
 			const recibido = paymentData.pagos.reduce((suma: number, pago: any) => suma + pago.valor, 0);
-			const cambio = Math.round(recibido - order.total - (paymentData.propina || 0));
-			enviarAlCliente({ tipo: "cobro", total: order.total + (paymentData.propina || 0), recibido, cambio });
-			avisar(cambio > 0 ? `Venta creada. Cambio: $${cambio.toLocaleString('es-CO')}` : 'Venta creada con éxito', 'success', cambio > 0 ? 12000 : 5000);
+			const cambio = Math.max(0, Math.round(recibido - order.total - propina));
+			const productos = order.productos.map(p => ({ consecutivo: p.consecutivo, nombre: p.nombre, cantidad: p.cantidad, total: p.total, concepto: p.concepto }));
+			enviarAlCliente({
+				tipo: "cobro", total: order.total + propina, recibido, cambio,
+				factura: data.factura ?? null, propina,
+				productos: productos.map(p => ({ nombre: p.nombre.replace(/^[^\s-]+\s+-\s+/, ""), cantidad: p.cantidad, total: p.total })),
+			});
 
-			if (data.aviso_fe) {
-				avisar(`La venta quedó guardada, pero la factura electrónica no salió: ${data.aviso_fe}. Envíala desde el informe de ventas del ERP.`, 'warning', 25000);
-			}
-			if (data.url_impresion) abrirImpresion(data.url_impresion);
+			// En vez de abrir otra pestaña e imprimir: la venta cerrada queda en pantalla, con la factura a la vista
+			setVentaCerrada({
+				factura: data.factura ?? null,
+				cliente: order.cliente?.nombre_completo ?? null,
+				lugar: nombreDePedido(order),
+				productos,
+				subtotal: order.subtotal,
+				iva: order.iva,
+				descuento: order.productos.reduce((suma, p) => suma + (p.descuento_valor || 0), 0),
+				propina,
+				total: order.total + propina,
+				recibido,
+				cambio,
+				url_impresion: data.url_impresion ?? null,
+				url_vista: data.url_vista ?? null,
+				formato_impresion: data.formato_impresion === 'pdf' ? 'pdf' : 'tiquete',
+				aviso_fe: data.aviso_fe || null,
+			});
 		} catch (error: any) {
 			console.error('Error procesando el pago:', error);
 
@@ -1189,6 +1208,7 @@ function POSContent() {
 
 	// Dividir la cuenta: el pedido que se está dividiendo
 	const [dividiendo, setDividiendo] = useState<Order | null>(null);
+	const [ventaCerrada, setVentaCerrada] = useState<DatosVentaCerrada | null>(null);
 
 	/** Pasa lo elegido a una cuenta nueva en la misma mesa y deja esa cuenta abierta para cobrarla. */
 	const alDividir = async (lineas: LineaADividir[]): Promise<boolean> => {
@@ -1818,6 +1838,16 @@ function POSContent() {
 					bodegaId={selectedBodega?.id ?? null}
 					onGuardado={() => { setVerModificadores(false); cargarModificadores(); }}
 					onClose={() => setVerModificadores(false)}
+				/>
+			)}
+			{ventaCerrada && (
+				<VentaCerrada
+					datos={ventaCerrada}
+					onNuevaVenta={() => {
+						setVentaCerrada(null);
+						enviarAlCliente({ tipo: "libre", ya: true });
+						document.getElementById(ID_BUSCADOR)?.focus();
+					}}
 				/>
 			)}
 			{dividiendo && (

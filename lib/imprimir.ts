@@ -26,3 +26,32 @@ export async function imprimir(tipo: "pedido" | "venta" | "caja", id: number) {
 		ventana?.close()
 	}
 }
+
+/**
+ * Imprime sin abrir otra pestaña. El tiquete del ERP se imprime solo al cargar (onload="window.print()"),
+ * así que basta con cargarlo en un marco oculto; con Chrome en --kiosk-printing ni siquiera pregunta.
+ * El PDF (factura en hoja) no se puede imprimir desde un marco de otro dominio: ese sí abre su pestaña.
+ */
+export function imprimirSinPestana(ruta: string, formato: "tiquete" | "pdf" = "tiquete") {
+	if (formato === "pdf") return abrirImpresion(ruta)
+
+	const marco = document.createElement("iframe")
+	marco.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden"
+	marco.src = ERP_URL + ruta
+	document.body.appendChild(marco)
+	setTimeout(() => marco.remove(), 60000)
+}
+
+/** Dirección completa de una ruta del ERP, para mostrarla en un marco. */
+export const urlDelErp = (ruta: string) => ERP_URL + ruta
+
+const CLAVE_IMPRIMIR = "pos-imprimir-factura"
+
+/** Si esta caja imprime la factura sola al cerrar cada venta. Por defecto no: solo si el cliente la pide. */
+export function imprimeSiempre() {
+	try { return localStorage.getItem(CLAVE_IMPRIMIR) === "siempre" } catch { return false }
+}
+
+export function ponerImprimeSiempre(siempre: boolean) {
+	try { localStorage.setItem(CLAVE_IMPRIMIR, siempre ? "siempre" : "pedir") } catch { /* sin almacenamiento */ }
+}

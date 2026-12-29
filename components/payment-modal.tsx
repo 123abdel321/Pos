@@ -275,7 +275,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
             >
                 {/* Barra superior */}
                 <div className="flex h-14 shrink-0 items-center gap-3 border-b bg-card px-3 sm:px-5">
-                    <button onClick={onClose} disabled={submitting} title="Volver al pedido (Esc)" className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-[13px] font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50">
+                    <button onClick={onClose} disabled={submitting} title="Volver al pedido (Esc)" className="flex h-11 items-center gap-1.5 rounded-lg px-3 text-[14px] font-semibold text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50">
                         <ArrowLeft className="h-4 w-4" />
                         <span className="hidden sm:inline">Volver al pedido</span>
                     </button>
@@ -290,7 +290,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
                         <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">Total</p>
                         <p className="cifra text-[20px] font-bold leading-none tracking-[-0.02em]">{formatCOP(totalConPropina)}</p>
                     </div>
-                    <button onClick={onClose} disabled={submitting} title="Cerrar (Esc)" className="ml-1 flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground lg:hidden">
+                    <button onClick={onClose} disabled={submitting} title="Cerrar (Esc)" className="ml-1 flex h-11 w-11 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground lg:hidden">
                         <X className="h-5 w-5" />
                     </button>
                 </div>
@@ -343,7 +343,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
                                                     value={valorPropina ? miles(valorPropina) : ""}
                                                     onChange={e => setValorPropina(Number(e.target.value.replace(/\D/g, "")) || 0)}
                                                     placeholder="0"
-                                                    className="cifra h-8 w-[120px] rounded-md border bg-card pl-5 pr-2 text-right text-[13px] font-semibold text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
+                                                    className="cifra h-11 w-[140px] rounded-lg border bg-card pl-5 pr-3 text-right text-[16px] font-semibold text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-ring/20"
                                                 />
                                             </span>
                                         </label>
@@ -358,7 +358,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
                             <div className="mt-4 flex items-center gap-2">
                                 <FileText className="h-4 w-4 shrink-0 text-muted-foreground" />
                                 <Select value={selectedResolution} onValueChange={setSelectedResolution} disabled={loading}>
-                                    <SelectTrigger className="h-9 flex-1 bg-card text-[13px]">
+                                    <SelectTrigger className="h-11 flex-1 bg-card text-[14px]">
                                         <SelectValue placeholder={loading ? "Cargando resoluciones…" : "Elegir resolución"} />
                                     </SelectTrigger>
                                     <SelectContent>
@@ -402,12 +402,12 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
                                             {payments.map(p => {
                                                 const Icono = iconoDe(p.metodo.nombre)
                                                 return (
-                                                    <li key={p.id} className="flex items-center gap-2 rounded-full border bg-card py-1 pl-2.5 pr-1 text-[12.5px] shadow-xs">
-                                                        <Icono className="h-3.5 w-3.5 text-muted-foreground" />
+                                                    <li key={p.id} className="flex items-center gap-2 rounded-full border bg-card py-1 pl-3 pr-1 text-[14px] shadow-xs">
+                                                        <Icono className="h-4 w-4 text-muted-foreground" />
                                                         <span className="font-medium">{nombreCorto(p.metodo)}</span>
                                                         <span className="cifra font-bold">{formatCOP(p.valor)}</span>
-                                                        <button onClick={() => removePayment(p.id)} title="Quitar este pago" className="flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-destructive-soft hover:text-destructive">
-                                                            <X className="h-3.5 w-3.5" />
+                                                        <button onClick={() => removePayment(p.id)} title="Quitar este pago" className="flex h-10 w-10 items-center justify-center rounded-full text-muted-foreground hover:bg-destructive-soft hover:text-destructive">
+                                                            <X className="h-4 w-4" />
                                                         </button>
                                                     </li>
                                                 )
@@ -439,7 +439,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
                                                         <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", activo ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground")}>
                                                             <Icono className="h-4 w-4" />
                                                         </span>
-                                                        <span className="min-w-0 truncate text-[13px] font-semibold">{nombreCorto(metodo)}</span>
+                                                        <span className="min-w-0 truncate text-[14px] font-semibold">{nombreCorto(metodo)}</span>
                                                     </button>
                                                 )
                                             })}
@@ -479,7 +479,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
                                                     <p className="mb-1.5 mt-4 text-[11.5px] font-medium text-muted-foreground">Contar billetes</p>
                                                     <div className="flex flex-wrap gap-1.5">
                                                         {BILLETES.map(valor => (
-                                                            <button key={valor} onClick={() => sumarBillete(valor)} className="cifra flex h-8 items-center gap-1 rounded-lg border border-dashed bg-surface-2 px-2.5 text-[12.5px] font-semibold text-secondary-foreground transition-colors hover:border-primary hover:text-primary">
+                                                            <button key={valor} onClick={() => sumarBillete(valor)} className="cifra flex h-12 min-w-[72px] items-center justify-center gap-1 rounded-xl border border-dashed bg-surface-2 px-3 text-[15px] font-semibold active:scale-95 text-secondary-foreground transition-colors hover:border-primary hover:text-primary">
                                                                 <Plus className="h-3 w-3" />{miles(valor)}
                                                             </button>
                                                         ))}
@@ -490,7 +490,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
                                             <button
                                                 onClick={() => addPayment(valorAAgregar)}
                                                 disabled={valorAAgregar <= 0}
-                                                className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-[14px] font-bold text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 disabled:opacity-50"
+                                                className="mt-5 flex h-16 w-full items-center justify-center gap-2 rounded-xl bg-primary px-4 text-[17px] font-bold active:scale-[0.98] text-primary-foreground shadow-xs transition-colors hover:bg-primary/90 disabled:opacity-50"
                                             >
                                                 <Plus className="h-4 w-4" />
                                                 Agregar {formatCOP(valorAAgregar)} {efectivo ? "en efectivo" : `en ${nombreCorto(selectedMethod)}`}
@@ -531,7 +531,7 @@ export function PaymentModal({ order, onPayment, onClose, porcentajePropina, sin
                                     disabled={!pagado || submitting}
                                     title="F4"
                                     className={cn(
-                                        "flex h-14 w-full items-center justify-between gap-4 rounded-xl px-5 text-[15px] font-bold shadow-md transition-all md:w-[380px]",
+                                        "flex h-16 w-full items-center justify-between gap-4 rounded-2xl px-6 text-[18px] font-bold shadow-md transition-all active:scale-[0.98] md:w-[400px]",
                                         pagado ? "bg-success text-success-foreground hover:bg-success/90" : "cursor-not-allowed bg-muted text-muted-foreground shadow-none"
                                     )}
                                 >
@@ -591,7 +591,7 @@ function Teclado({ onTecla }: { onTecla: (tecla: string) => void }) {
                     type="button"
                     onClick={() => onTecla(tecla)}
                     title={tecla === "borrar" ? "Borrar (Retroceso)" : undefined}
-                    className="cifra flex h-14 items-center justify-center rounded-xl border bg-surface-2 text-[20px] font-semibold transition-colors hover:bg-accent active:scale-95 active:bg-primary-soft"
+                    className="cifra flex h-16 items-center justify-center rounded-xl border bg-surface-2 text-[24px] font-semibold transition-colors hover:bg-accent active:scale-95 active:bg-primary-soft"
                 >
                     {tecla === "borrar" ? <Delete className="h-5 w-5 text-muted-foreground" /> : tecla}
                 </button>
@@ -608,12 +608,12 @@ function OpcionPropina({ activa, onClick, titulo, valor }: { activa: boolean; on
             aria-checked={activa}
             onClick={onClick}
             className={cn(
-                "rounded-xl border px-3 py-2 text-left transition-colors",
+                "min-h-16 rounded-xl border px-3.5 py-2.5 text-left transition-colors active:scale-[0.98]",
                 activa ? "border-primary bg-primary-soft ring-1 ring-primary" : "border-border bg-card hover:border-primary"
             )}
         >
             <span className={cn("block text-[12px] font-semibold", activa ? "text-primary" : "text-muted-foreground")}>{titulo}</span>
-            <span className="cifra block text-[15px] font-bold text-foreground">{valor}</span>
+            <span className="cifra block text-[18px] font-bold text-foreground">{valor}</span>
         </button>
     )
 }
