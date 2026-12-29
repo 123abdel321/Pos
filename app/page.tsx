@@ -23,9 +23,9 @@ import { pedirAutorizacion } from '@/lib/autorizacion'
 import { AutorizacionHost } from '@/components/autorizacion-host'
 import { DividirCuentaModal, type LineaADividir } from '@/components/dividir-cuenta-modal'
 import { BalanzaModal } from '@/components/balanza-modal'
-import { ModificadoresModal } from '@/components/modificadores-modal'
+import { ArmadorMenu } from '@/components/armador-menu'
 import { EditorModificadores } from '@/components/editor-modificadores'
-import { gruposDeFamilia, leerModificadores, modificadoresGuardados, paraProducto, type Eleccion, type GrupoModificador } from '@/lib/modificadores'
+import { adicionesDe, esAdicion, gruposDelProducto, leerModificadores, marcarHoy, modificadoresGuardados, paraProducto, type Eleccion, type GrupoModificador } from '@/lib/modificadores'
 import { ponerConfigBalanza, type ConfigBalanza } from '@/lib/balanza'
 import { abrirPantallaCliente, enviarAlCliente, escucharCliente } from '@/lib/pantalla-cliente'
 import { useVentasSinConexion } from '@/hooks/useVentasSinConexion'
@@ -53,6 +53,8 @@ import {
 	Scale,
 	SlidersHorizontal,
 	MonitorSmartphone,
+	LayoutGrid,
+	ShoppingBasket,
 } from "lucide-react"
 import { useAuth } from "@/contexts/AuthContext"
 import ProtectedRoute from "@/components/sistem/ProtectedRoute"
@@ -74,6 +76,8 @@ import { cambiarEstado, comandasVigentes, enviarComanda, enviadoDelPedido, guard
 import { Input } from "@/components/ui/input";
 
 // --- INTERFACES ---
+const CLAVE_VISTA_NUEVO = "pos-vista-nuevo"
+
 export interface Product {
 	id: number
 	codigo: string
@@ -276,9 +280,11 @@ function POSContent() {
 	const ultimoProducto = useRef<number | null>(null)
 	// Modificadores de la empresa (término, sin…, adiciones). Lo guardado sirve sin internet
 	const [modificadores, setModificadores] = useState<GrupoModificador[]>([])
-	const [eligiendo, setEligiendo] = useState<{ product: Product; quantity: number; grupos: GrupoModificador[] } | null>(null)
+	// El producto que se está armando (Menú #1): el armador reemplaza la lista de productos mientras tanto
+	const [eligiendo, setEligiendo] = useState<{ product: Product; quantity: number } | null>(null)
+	const [puedeMarcarHoy, setPuedeMarcarHoy] = useState(false)
 	const cargarModificadores = useCallback(() => {
-		leerModificadores().then(c => setModificadores(c.grupos)).catch(() => {})
+		leerModificadores().then(c => { setModificadores(c.grupos); setPuedeMarcarHoy(c.puede_configurar) }).catch(() => {})
 	}, [])
 	useEffect(() => {
 		setModificadores(modificadoresGuardados())
@@ -308,6 +314,15 @@ function POSContent() {
 	const [isMobile, setIsMobile] = useState(false);
 	// Productos o mapa de mesas; «moviendo» = el mapa está para pasar el pedido actual a otra ubicación
 	const [vista, setVista] = useState<VistaPrincipal>("productos");
+	// Qué se muestra al crear un pedido en esta caja: productos (mostrador) o el mapa de mesas (restaurante)
+	const [vistaNuevo, setVistaNuevo] = useState<VistaPrincipal>("productos");
+	useEffect(() => {
+		try { if (localStorage.getItem(CLAVE_VISTA_NUEVO) === "ubicaciones") setVistaNuevo("ubicaciones"); } catch { /* sin almacenamiento */ }
+	}, []);
+	const cambiarVistaNuevo = (nueva: VistaPrincipal) => {
+		setVistaNuevo(nueva);
+		try { localStorage.setItem(CLAVE_VISTA_NUEVO, nueva); } catch { /* sin almacenamiento */ }
+	};
 	const [moviendo, setMoviendo] = useState(false);
 	const { ubicaciones: listaUbicaciones, cargando: cargandoUbicaciones } = useUbicaciones(isAuthenticated);
 
@@ -749,28 +764,45 @@ function POSContent() {
 
 	/** Agregar desde el catálogo o el lector. Si la familia tiene modificadores, primero se pregunta. */
 	const addProductToOrder = (product: Product, quantity = 1) => {
-		const grupos = gruposDeFamilia(modificadores, product.familia?.id);
-		if (grupos.length) {
+		if (gruposDelProducto(modificadores, product).length) {
 			if (currentOrderRef.current && currentOrderRef.current.estado !== 'pendiente') { pedidoEditable(); return; }
-			setEligiendo({ product, quantity, grupos });
+			setEligiendo({ product, quantity });
+			// Lo de hoy pudo cambiar en otra caja: se refresca mientras eligen
+			cargarModificadores();
 			return;
 		}
-		agregarLineas([{ product, quantity, concepto: "" }]);
+		agregarLineas(product, quantity, "");
 	};
 
-	const alElegirModificadores = (eleccion: Eleccion) => {
+	const alElegirModificadores = (eleccion: Eleccion, cantidad: number) => {
 		if (!eligiendo) return;
-		const { product, quantity } = eligiendo;
+		const { product } = eligiendo;
 		setEligiendo(null);
-		agregarLineas([
-			{ product, quantity, concepto: eleccion.observacion },
-			// Cada adición va en su línea, con su precio e impuestos, y dice a qué producto pertenece
-			...eleccion.adiciones.map(adicion => ({ product: adicion, quantity, concepto: paraProducto(product.nombre) })),
-		]);
+		agregarLineas(product, cantidad, eleccion.observacion, eleccion.adiciones);
+		setTimeout(() => (document.getElementById(ID_BUSCADOR) as HTMLInputElement | null)?.focus(), 0);
 	};
 
-	/** Suma a la línea del mismo producto con la misma observación, o abre una línea nueva. */
-	const agregarLineas = (lineas: { product: Product; quantity: number; concepto: string }[]) => {
+	const alCancelarArmador = () => {
+		setEligiendo(null);
+		setTimeout(() => (document.getElementById(ID_BUSCADOR) as HTMLInputElement | null)?.focus(), 0);
+	};
+
+	const alMarcarHoy = async (grupo: GrupoModificador, opcion: string, hay: boolean) => {
+		if (!grupo.id) return;
+		try {
+			const config = await marcarHoy(grupo.id, opcion, hay);
+			setModificadores(config.grupos);
+		} catch {
+			// apiClient ya mostró el motivo
+		}
+	};
+
+	/**
+	 * Suma a la línea del mismo producto con la misma observación, o abre una línea nueva.
+	 * Las adiciones (lo que se cobra aparte, como el cambio a salmón) van pegadas debajo de su producto,
+	 * cada una en su línea con su precio e impuestos, y se mueven con él al cambiar la cantidad o quitarlo.
+	 */
+	const agregarLineas = (product: Product, quantity: number, concepto: string, adiciones: Product[] = []) => {
 		if (!currentOrderRef.current) {
 			createNewOrder(selectedLocation, selectedCliente || clienteDefecto, selectedBodega || bodegaDefecto);
 		}
@@ -778,17 +810,29 @@ function POSContent() {
 		const order = pedidoEditable();
 		if (!order) return;
 
-		let productos = order.productos;
-		lineas.forEach(({ product, quantity, concepto }, i) => {
-			const existente = productos.find(item => item.id_producto === product.id && (item.concepto ?? "") === concepto);
-			if (existente) {
-				if (i === 0) ultimoProducto.current = existente.consecutivo;
-				productos = productos.map(item => item === existente ? calcularLinea({ ...item, cantidad: item.cantidad + quantity }, ivaIncluido) : item);
-				return;
+		const productos = [...order.productos];
+		const siguiente = () => Math.max(0, ...productos.map(p => p.consecutivo)) + 1;
+
+		// La misma elección da las mismas adiciones: se suma al mismo bloque
+		let inicio = productos.findIndex(item => !esAdicion(item.concepto) && item.id_producto === product.id && (item.concepto ?? "") === concepto);
+		if (inicio >= 0) {
+			productos[inicio] = calcularLinea({ ...productos[inicio], cantidad: productos[inicio].cantidad + quantity }, ivaIncluido);
+		} else {
+			productos.push(nuevaLinea(product, quantity, concepto, siguiente()));
+			inicio = productos.length - 1;
+		}
+		ultimoProducto.current = productos[inicio].consecutivo;
+
+		let fin = inicio + 1 + adicionesDe(productos, inicio).length;
+		const marca = paraProducto(product.nombre);
+		adiciones.forEach(adicion => {
+			const k = productos.findIndex((item, i) => i > inicio && i < fin && item.id_producto === adicion.id);
+			if (k >= 0) {
+				productos[k] = calcularLinea({ ...productos[k], cantidad: productos[k].cantidad + quantity }, ivaIncluido);
+			} else {
+				productos.splice(fin, 0, nuevaLinea(adicion, quantity, marca, siguiente()));
+				fin++;
 			}
-			const consecutivo = Math.max(0, ...productos.map(p => p.consecutivo)) + 1;
-			if (i === 0) ultimoProducto.current = consecutivo;
-			productos = [...productos, nuevaLinea(product, quantity, concepto, consecutivo)];
 		});
 		cambiarProductos(productos);
 	};
@@ -823,19 +867,32 @@ function POSContent() {
 			return;
 		}
 
-		cambiarProductos((currentOrderRef.current?.productos ?? []).map(item =>
-			item.consecutivo === consecutivo ? calcularLinea({ ...item, cantidad }, ivaIncluido) : item
-		));
+		const productos = currentOrderRef.current?.productos ?? [];
+		const linea = productos.find(item => item.consecutivo === consecutivo);
+		if (!linea) return;
+		updateProductInOrder(calcularLinea({ ...linea, cantidad }, ivaIncluido));
 	};
 
+	/** Quitar un producto quita también sus adiciones: no se cobra un cambio a salmón sin el menú. */
 	const removeProductFromOrder = (consecutivo: number) => {
-		cambiarProductos((currentOrderRef.current?.productos ?? []).filter(item => item.consecutivo !== consecutivo));
+		const productos = currentOrderRef.current?.productos ?? [];
+		const indice = productos.findIndex(item => item.consecutivo === consecutivo);
+		const fuera = new Set([indice, ...adicionesDe(productos, indice)]);
+		cambiarProductos(productos.filter((_, i) => !fuera.has(i)));
 	};
 
+	/** Si cambia la cantidad de un producto, sus adiciones cambian en la misma proporción. */
 	const updateProductInOrder = (producto: OrderItem) => {
-		cambiarProductos((currentOrderRef.current?.productos ?? []).map(item =>
-			item.consecutivo === producto.consecutivo ? producto : item
-		));
+		const productos = currentOrderRef.current?.productos ?? [];
+		const indice = productos.findIndex(item => item.consecutivo === producto.consecutivo);
+		if (indice < 0) return;
+		const antes = productos[indice].cantidad;
+		const suyas = new Set(antes > 0 && producto.cantidad !== antes ? adicionesDe(productos, indice) : []);
+		cambiarProductos(productos.map((item, i) => {
+			if (i === indice) return producto;
+			if (!suyas.has(i)) return item;
+			return calcularLinea({ ...item, cantidad: Math.round(item.cantidad * producto.cantidad / antes * 1000) / 1000 }, ivaIncluido);
+		}));
 	};
 
 	const handleUpdateBodega = (bodega: Bodega | null) => {
@@ -1108,7 +1165,7 @@ function POSContent() {
 				buscador?.select();
 			},
 			F4: () => { if (currentOrderRef.current?.productos.length) completeOrder(); },
-			F8: () => { createNewOrder(); },
+			F8: () => { nuevoPedido(); },
 			F9: () => { if (permisos.devolver) setDevolucion(0); },
 			F10: () => { if (caja?.activa) abrirCaja(); },
 			F7: () => { if (usaComanda) alEnviarComanda(); },
@@ -1138,7 +1195,21 @@ function POSContent() {
 	const alCambiarProducto = useEvento(updateProductInOrder)
 	const alCambiarCliente = useEvento(handleUpdateCliente)
 	const alCobrar = useEvento(() => completeOrder())
-	const alPedidoNuevo = useEvento(() => { createNewOrder() })
+	/**
+	 * Pedido nuevo (F8, botón Nuevo). Con «ubicaciones» en esta caja se abre el mapa: el pedido se crea al tocar
+	 * la mesa (o Mostrador). Con «productos», se crea de una en el mostrador, como siempre.
+	 */
+	const nuevoPedido = () => {
+		setMoviendo(false);
+		setActiveTab("products");
+		if (vistaNuevo === "ubicaciones" && listaUbicaciones.length) {
+			setVista("ubicaciones");
+			return;
+		}
+		setVista("productos");
+		createNewOrder();
+	}
+	const alPedidoNuevo = useEvento(nuevoPedido)
 	const alAnularPedido = useEvento(cancelCurrentOrder)
 	const alElegirPedido = useEvento(selectOrder)
 	const alElegirUbicacion = useEvento(async (ubicacion: Ubicacion) => {
@@ -1489,6 +1560,22 @@ function POSContent() {
 					<MonitorSmartphone />
 					Pantalla para el cliente
 				</DropdownMenuItem>
+				{listaUbicaciones.length > 0 && (
+					<>
+						<DropdownMenuSeparator />
+						<DropdownMenuLabel className="text-xs font-medium text-muted-foreground">Al crear un pedido, mostrar</DropdownMenuLabel>
+						<DropdownMenuItem onSelect={e => { e.preventDefault(); cambiarVistaNuevo("productos") }}>
+							<ShoppingBasket />
+							Productos
+							{vistaNuevo === "productos" && <Check className="ml-auto" />}
+						</DropdownMenuItem>
+						<DropdownMenuItem onSelect={e => { e.preventDefault(); cambiarVistaNuevo("ubicaciones") }}>
+							<LayoutGrid />
+							Ubicaciones (mesas)
+							{vistaNuevo === "ubicaciones" && <Check className="ml-auto" />}
+						</DropdownMenuItem>
+					</>
+				)}
 				{validationConfig?.administra && (
 					<>
 						<DropdownMenuSeparator />
@@ -1566,11 +1653,25 @@ function POSContent() {
 	)
 
 	const verMapa = vista === "ubicaciones" && listaUbicaciones.length > 0
+	const armando = !!eligiendo && !verMapa
 	const ocupadas = new Set(pendientes.filter(o => o.id_ubicacion).map(o => o.id_ubicacion)).size
 
 	const contenido = (
 		<>
-			<div className={verMapa ? "hidden" : "contents"}>{catalogo}</div>
+			<div className={verMapa || armando ? "hidden" : "contents"}>{catalogo}</div>
+			{armando && eligiendo && (
+				<ArmadorMenu
+					key={eligiendo.product.id}
+					producto={eligiendo.product.nombre}
+					precio={Number.parseFloat(eligiendo.product.precio) || 0}
+					grupos={gruposDelProducto(modificadores, eligiendo.product)}
+					cantidadInicial={eligiendo.quantity}
+					puedeMarcar={puedeMarcarHoy}
+					onAgregar={alElegirModificadores}
+					onCancelar={alCancelarArmador}
+					onMarcarHoy={alMarcarHoy}
+				/>
+			)}
 			{verMapa && (
 				<MapaUbicaciones
 					ubicaciones={listaUbicaciones}
@@ -1595,7 +1696,7 @@ function POSContent() {
 			cargandoId={loadingOrderId}
 			pendienteDeEnvio={pendienteDeEnvio}
 			onElegir={alElegirPedido}
-			onNuevo={alMostrador}
+			onNuevo={alPedidoNuevo}
 			vista={verMapa ? "ubicaciones" : "productos"}
 			onVista={alCambiarVista}
 			ubicaciones={{ total: listaUbicaciones.length, ocupadas }}
@@ -1623,7 +1724,7 @@ function POSContent() {
 								buscador?.focus()
 							}}
 						/>
-						<BotonRiel icono={Plus} texto="Nuevo" tecla="F8" onClick={() => createNewOrder()} />
+						<BotonRiel icono={Plus} texto="Nuevo" tecla="F8" onClick={alPedidoNuevo} />
 						<BotonRiel icono={ClipboardList} texto="Pedidos" cuenta={pendientes.length} onClick={() => setShowOrdersTable(true)} />
 						{usaComanda && <BotonRiel icono={ChefHat} texto="Comanda" onClick={() => window.open("/comanda", "_blank")} />}
 						{caja?.activa && <BotonRiel icono={Vault} texto="Caja" tecla="F10" onClick={() => abrirCaja()} />}
@@ -1823,15 +1924,6 @@ function POSContent() {
 					onClose={() => setVerBalanza(false)}
 				/>
 			)}
-			{eligiendo && (
-				<ModificadoresModal
-					producto={eligiendo.product.nombre}
-					cantidad={eligiendo.quantity}
-					grupos={eligiendo.grupos}
-					onConfirmar={alElegirModificadores}
-					onClose={() => setEligiendo(null)}
-				/>
-			)}
 			{verModificadores && (
 				<EditorModificadores
 					empresaId={empresa?.id ?? null}
@@ -1846,7 +1938,9 @@ function POSContent() {
 					onNuevaVenta={() => {
 						setVentaCerrada(null);
 						enviarAlCliente({ tipo: "libre", ya: true });
-						document.getElementById(ID_BUSCADOR)?.focus();
+						// La siguiente venta arranca donde se configuró esta caja: productos o mesas
+						if (vistaNuevo === "ubicaciones" && listaUbicaciones.length) { setVista("ubicaciones"); setMoviendo(false); }
+						else document.getElementById(ID_BUSCADOR)?.focus();
 					}}
 				/>
 			)}

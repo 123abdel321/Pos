@@ -1,17 +1,17 @@
 "use client"
 
 import { useEffect, useMemo, useState } from "react"
-import { Check, Loader2, Plus, Search, SlidersHorizontal, Trash2, X } from "lucide-react"
+import { Check, Loader2, Package, Plus, Search, SlidersHorizontal, Star, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { useCatalogo } from "@/hooks/useCatalogo"
 import { buscarEnCatalogo, normalizar } from "@/lib/catalogo"
-import { guardarModificadores, leerModificadores, type ConfigModificadores, type GrupoModificador, type OpcionModificador } from "@/lib/modificadores"
+import { guardarModificadores, leerModificadores, type ConfigModificadores, type GrupoModificador, type OpcionModificador, type ProductoDelGrupo } from "@/lib/modificadores"
 import { formatoPeso } from "@/lib/pedidos"
 import { cn } from "@/lib/utils"
 
-const NUEVO: GrupoModificador = { nombre: "", familias: [], obligatorio: false, multiple: true, opciones: [{ nombre: "", id_producto: null, producto: null }] }
+const NUEVO: GrupoModificador = { nombre: "", familias: [], productos: [], obligatorio: false, multiple: true, opciones: [{ nombre: "", id_producto: null, producto: null }] }
 
 /**
  * Grupos de modificadores de la empresa: «Término» (elige una, obligatorio), «Sin…» (varias), «Adiciones» (con precio).
@@ -28,11 +28,12 @@ export function EditorModificadores({ empresaId, bodegaId, onGuardado, onClose }
     const [elegido, setElegido] = useState(0)
     const [guardando, setGuardando] = useState(false)
     const [error, setError] = useState("")
-    const [buscandoPara, setBuscandoPara] = useState<number | null>(null)
+    /** Índice de la opción a la que se le busca el producto que cobra, o «grupo» para agregar un producto al grupo. */
+    const [buscandoPara, setBuscandoPara] = useState<number | "grupo" | null>(null)
 
     useEffect(() => {
         leerModificadores()
-            .then(c => { setConfig(c); setGrupos(c.grupos) })
+            .then(c => { setConfig(c); setGrupos(c.grupos.map(g => ({ ...g, productos: g.productos ?? [] }))) })
             .catch(() => setError("No se pudieron leer los modificadores. Revisa la conexión o que el ERP esté actualizado."))
     }, [])
 
@@ -56,7 +57,7 @@ export function EditorModificadores({ empresaId, bodegaId, onGuardado, onClose }
 
     const problema = grupos.some(g => !g.nombre.trim()) ? "Cada grupo necesita un nombre."
         : grupos.some(g => !g.opciones.length || g.opciones.some(o => !o.nombre.trim())) ? "Cada opción necesita un nombre."
-            : grupos.some(g => !g.familias.length) ? "Cada grupo necesita al menos una familia: si no, no aparece en ningún producto."
+            : grupos.some(g => !g.familias.length && !g.productos.length) ? "Cada grupo necesita al menos un producto o una familia: si no, no aparece en ninguno."
                 : ""
 
     const guardar = async () => {
@@ -82,7 +83,7 @@ export function EditorModificadores({ empresaId, bodegaId, onGuardado, onClose }
                     <div className="min-w-0">
                         <DialogTitle className="text-[17px]">Modificadores</DialogTitle>
                         <DialogDescription className="text-[13px]">
-                            Lo que se pregunta al agregar un producto: término, qué quitarle, adiciones. Una opción con producto se cobra; sin producto va como observación.
+                            Lo que se elige al tocar un producto: las partes de un menú (sopa, principio, proteína), el término o las adiciones. Una opción con producto se cobra aparte; sin producto va escrita en la comanda.
                         </DialogDescription>
                     </div>
                 </DialogHeader>
@@ -125,7 +126,7 @@ export function EditorModificadores({ empresaId, bodegaId, onGuardado, onClose }
                                         value={actual.nombre}
                                         onChange={e => cambiar({ nombre: e.target.value })}
                                         maxLength={60}
-                                        placeholder="Nombre: Término, Sin…, Adiciones"
+                                        placeholder="Nombre: Sopa, Principio, Proteína, Término…"
                                         className="h-10 font-semibold"
                                         aria-label="Nombre del grupo"
                                     />
@@ -162,6 +163,20 @@ export function EditorModificadores({ empresaId, bodegaId, onGuardado, onClose }
                                                 ) : (
                                                     <Button variant="outline" size="sm" className="h-9" onClick={() => setBuscandoPara(j)}>Cobrar con un producto</Button>
                                                 )}
+                                                <button
+                                                    onClick={() => cambiar({
+                                                        // En «elige una», solo una puede venir marcada
+                                                        opciones: actual.opciones.map((x, k) => k === j ? { ...x, defecto: !x.defecto } : actual.multiple ? x : { ...x, defecto: false }),
+                                                    })}
+                                                    aria-pressed={!!o.defecto}
+                                                    title="Viene marcada al abrir: solo se toca si el cliente quiere otra"
+                                                    className={cn(
+                                                        "flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[12.5px] font-semibold transition-colors",
+                                                        o.defecto ? "border-primary bg-primary-soft text-primary" : "border-border text-muted-foreground hover:border-primary",
+                                                    )}
+                                                >
+                                                    <Star className={cn("h-3.5 w-3.5", o.defecto && "fill-current")} /> Por defecto
+                                                </button>
                                                 <Button variant="ghost" size="icon" className="h-9 w-9" title="Quitar la opción" onClick={() => cambiar({ opciones: actual.opciones.filter((_, k) => k !== j) })}>
                                                     <Trash2 className="h-4 w-4" />
                                                 </Button>
@@ -173,11 +188,12 @@ export function EditorModificadores({ empresaId, bodegaId, onGuardado, onClose }
                                     </div>
                                 </section>
 
+                                <Productos elegidos={actual.productos} onQuitar={id => cambiar({ productos: actual.productos.filter(p => p.id !== id) })} onAgregar={() => setBuscandoPara("grupo")} />
                                 <Familias config={config} elegidas={actual.familias} onCambio={familias => cambiar({ familias })} />
                             </div>
                         ) : (
                             <div className="flex items-center justify-center p-8 text-center text-[13px] text-muted-foreground">
-                                Crea un grupo, por ejemplo «Término» para las carnes o «Adiciones» para las hamburguesas.
+                                Crea un grupo, por ejemplo «Sopa» para el Menú #1 o «Término» para las carnes.
                             </div>
                         )}
                     </div>
@@ -197,7 +213,14 @@ export function EditorModificadores({ empresaId, bodegaId, onGuardado, onClose }
                     <BuscarProducto
                         empresaId={empresaId}
                         bodegaId={bodegaId}
+                        titulo={buscandoPara === "grupo" ? "Producto que pregunta este grupo" : undefined}
+                        descripcion={buscandoPara === "grupo" ? "Al tocarlo en la caja se abre el armador con este grupo. Ej.: Menú #1." : undefined}
                         onElegir={p => {
+                            if (buscandoPara === "grupo") {
+                                if (!actual.productos.some(x => x.id === p.id)) cambiar({ productos: [...actual.productos, { id: p.id, codigo: p.codigo, nombre: p.nombre }] })
+                                setBuscandoPara(null)
+                                return
+                            }
                             const opcion = actual.opciones[buscandoPara]
                             cambiarOpcion(buscandoPara, {
                                 id_producto: p.id,
@@ -240,7 +263,7 @@ function Familias({ config, elegidas, onCambio }: { config: ConfigModificadores;
     return (
         <section>
             <h3 className="mb-2 text-[13px] font-semibold">
-                Se pregunta en los productos de estas familias <span className="cifra font-medium text-muted-foreground">({elegidas.length})</span>
+                O en todos los productos de estas familias <span className="cifra font-medium text-muted-foreground">({elegidas.length})</span>
             </h3>
             <div className="relative mb-2">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -268,10 +291,35 @@ function Familias({ config, elegidas, onCambio }: { config: ConfigModificadores;
     )
 }
 
-/** Busca el producto de la adición en el catálogo del equipo. */
-function BuscarProducto({ empresaId, bodegaId, onElegir, onClose }: {
+function Productos({ elegidos, onQuitar, onAgregar }: { elegidos: ProductoDelGrupo[]; onQuitar: (id: number) => void; onAgregar: () => void }) {
+    return (
+        <section>
+            <h3 className="mb-2 text-[13px] font-semibold">
+                Se pregunta en estos productos <span className="cifra font-medium text-muted-foreground">({elegidos.length})</span>
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+                {elegidos.map(p => (
+                    <span key={p.id} className="flex h-8 items-center gap-1.5 rounded-full border border-primary bg-primary-soft pl-3 pr-1 text-[12.5px] font-semibold text-primary">
+                        <Package className="h-3.5 w-3.5" /> {p.nombre}
+                        <button onClick={() => onQuitar(p.id)} title="Quitar" className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-card">
+                            <X className="h-3.5 w-3.5" />
+                        </button>
+                    </span>
+                ))}
+                <Button variant="outline" size="sm" className="h-8 rounded-full" onClick={onAgregar}>
+                    <Plus /> Agregar producto
+                </Button>
+            </div>
+        </section>
+    )
+}
+
+/** Busca un producto en el catálogo del equipo: el que cobra una opción, o el que pregunta el grupo. */
+function BuscarProducto({ empresaId, bodegaId, titulo, descripcion, onElegir, onClose }: {
     empresaId: number | null
     bodegaId: number | null
+    titulo?: string
+    descripcion?: string
     onElegir: (producto: NonNullable<OpcionModificador["producto"]>) => void
     onClose: () => void
 }) {
@@ -283,8 +331,8 @@ function BuscarProducto({ empresaId, bodegaId, onElegir, onClose }: {
         <Dialog open onOpenChange={abierto => !abierto && onClose()}>
             <DialogContent className="flex max-h-[80dvh] w-[calc(100vw-1.5rem)] max-w-md flex-col gap-0 overflow-hidden rounded-2xl p-0">
                 <DialogHeader className="space-y-1 border-b px-5 py-4 text-left">
-                    <DialogTitle className="text-[16px]">Producto que se cobra</DialogTitle>
-                    <DialogDescription className="text-[13px]">Se agrega como una línea más, con su precio e impuestos. Créalo en el ERP si todavía no existe.</DialogDescription>
+                    <DialogTitle className="text-[16px]">{titulo ?? "Producto que se cobra"}</DialogTitle>
+                    <DialogDescription className="text-[13px]">{descripcion ?? "Se agrega como una línea más, con su precio e impuestos. Créalo en el ERP si todavía no existe."}</DialogDescription>
                 </DialogHeader>
                 <div className="border-b p-3">
                     <Input autoFocus value={texto} onChange={e => setTexto(e.target.value)} placeholder="Buscar por código o nombre" className="h-10 text-[16px]" />

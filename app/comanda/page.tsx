@@ -25,6 +25,7 @@ import {
 	type Preferencias,
 } from "@/lib/comanda"
 import { avisar } from "@/lib/avisar"
+import { esAdicion } from "@/lib/modificadores"
 import { cn } from "@/lib/utils"
 
 const COLUMNAS: { estado: EstadoComanda; titulo: string; accion: string }[] = [
@@ -361,8 +362,10 @@ function Tarjeta({ comanda, verEstacion, ahora, tiempos, accion, onAvanzar, onVo
 							<b className="cifra mr-1.5 font-bold">{d.cantidad < 0 ? "QUITAR " : ""}{cantidadLegible(d.cantidad)} ×</b>
 							<span className={cn("font-medium", d.cantidad < 0 && "line-through")}>{sinCodigo(d.descripcion)}</span>
 						</p>
-						{d.observacion && (
-							<p className="mt-0.5 rounded-md bg-warning-soft px-2 py-0.5 text-[13px] font-semibold text-warning">→ {d.observacion}</p>
+						{d.observacion && (esAdicion(d.observacion)
+							// Lo cobrado aparte (cambio a salmón): ya viene escrito en el plato, aquí solo se aclara de cuál es
+							? <p className="mt-0.5 text-[12.5px] font-medium text-muted-foreground">{d.observacion}</p>
+							: <p className="mt-0.5 rounded-md bg-warning-soft px-2 py-0.5 text-[13px] font-semibold text-warning">→ {d.observacion}</p>
 						)}
 					</li>
 				))}
