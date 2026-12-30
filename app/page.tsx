@@ -325,6 +325,18 @@ function POSContent() {
 	};
 	const [moviendo, setMoviendo] = useState(false);
 	const { ubicaciones: listaUbicaciones, cargando: cargandoUbicaciones } = useUbicaciones(isAuthenticated);
+	// Con «ubicaciones» en esta caja, el mapa es la pantalla de inicio: al abrir el POS y cada vez que no
+	// queda un pedido abierto (se anuló o se cerró la venta), sin que haya que tocar «Nuevo pedido».
+	const hayUbicaciones = listaUbicaciones.length > 0;
+	const mapaInicial = useRef(false);
+	useEffect(() => {
+		if (vistaNuevo !== "ubicaciones" || !hayUbicaciones) return;
+		if (!mapaInicial.current || !currentOrder) {
+			mapaInicial.current = true;
+			setVista("ubicaciones");
+			setMoviendo(false);
+		}
+	}, [vistaNuevo, hayUbicaciones, currentOrder?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
 	// Comanda: lo que ya se envió de cada pedido (por id del POS), y si esta caja la usa e imprime
 	const [enviados, setEnviados] = useState<Record<string, Record<string, number>>>({});
