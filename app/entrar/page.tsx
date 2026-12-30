@@ -47,7 +47,7 @@ export default function EntrarPage() {
     }, []);
 
     return (
-        <div className="flex min-h-screen items-center justify-center bg-background px-6">
+        <div className="flex min-h-dvh items-center justify-center bg-background px-6">
             {error ? (
                 <div className="w-full max-w-[400px] rounded-xl border bg-card p-6 shadow-sm">
                     <div className="flex items-start gap-3">

@@ -154,7 +154,7 @@ function PantallaComanda() {
 	}
 
 	return (
-		<div className="flex h-screen flex-col overflow-hidden bg-background">
+		<div className="flex h-dvh flex-col overflow-hidden bg-background">
 			<header className="flex shrink-0 flex-wrap items-center gap-3 border-b bg-card px-4 py-3 sm:px-5">
 				<a href="/" title="Volver al punto de venta" className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground">
 					<ArrowLeft className="h-5 w-5" />

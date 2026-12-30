@@ -30,7 +30,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children }) => {
         // Esqueleto con la forma del punto de venta: riel, barra, pedidos, catálogo y pedido
         const bloque = "animate-pulse rounded-lg bg-muted";
         return (
-            <div className="flex h-screen overflow-hidden bg-background">
+            <div className="flex h-dvh overflow-hidden bg-background">
                 <div className="hidden w-[76px] shrink-0 flex-col items-center gap-3 bg-sidebar py-3 lg:flex">
                     <div className="h-11 w-11 rounded-lg bg-white/10" />
                     {Array.from({ length: 4 }).map((_, i) => <div key={i} className="h-12 w-12 rounded-xl bg-white/5" />)}

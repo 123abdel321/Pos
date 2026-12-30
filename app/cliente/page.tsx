@@ -76,7 +76,7 @@ export default function PantallaCliente() {
     )
 
     return (
-        <div className="relative flex h-screen flex-col overflow-hidden bg-background text-foreground">
+        <div className="relative flex h-dvh flex-col overflow-hidden bg-background text-foreground">
             <button
                 onClick={pantallaCompleta}
                 title="Pantalla completa"

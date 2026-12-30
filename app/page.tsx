@@ -1378,7 +1378,7 @@ function POSContent() {
 
 	if (loading) {
 		return (
-			<div className="min-h-screen bg-background flex items-center justify-center">
+			<div className="min-h-dvh bg-background flex items-center justify-center">
 				<div className="flex flex-col items-center gap-4">
 					<div className="h-10 w-10 animate-spin rounded-full border-[3px] border-primary/20 border-t-primary" />
 					<p className="text-sm font-medium text-muted-foreground">Verificando la sesión…</p>
@@ -1707,7 +1707,7 @@ function POSContent() {
 	const formatoPeso = (valor: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(valor)
 
 	return (
-		<div className="flex h-screen overflow-hidden bg-background">
+		<div className="flex h-dvh overflow-hidden bg-background">
 			{/* ========== RIEL LATERAL (escritorio) ========== */}
 			{!isMobile && (
 				<aside className="hidden w-[76px] shrink-0 flex-col items-center gap-1 bg-sidebar px-2 py-3 lg:flex">

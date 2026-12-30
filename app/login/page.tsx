@@ -72,7 +72,7 @@ export default function LoginPage() {
 
     if (authLoading) {
         return (
-            <div className="min-h-screen flex items-center justify-center bg-background">
+            <div className="min-h-dvh flex items-center justify-center bg-background">
                 <div className="flex flex-col items-center gap-4">
                     <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-primary/20 border-t-primary" />
                     <p className="text-sm font-medium text-muted-foreground">Verificando la sesión…</p>
@@ -84,7 +84,7 @@ export default function LoginPage() {
     const hasError = (field: keyof typeof formData) => touched[field] && !formData[field];
 
     return (
-        <div className="grid min-h-screen bg-card lg:grid-cols-2">
+        <div className="grid min-h-dvh bg-card lg:grid-cols-2">
             {/* Lado de marca: el mismo del acceso de Portafolio Shop */}
             <aside
                 className="relative hidden flex-col justify-between overflow-hidden p-12 text-white lg:flex"

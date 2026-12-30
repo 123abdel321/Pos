@@ -16,6 +16,7 @@ import "./globals.css";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 
 export const viewport: Viewport = {
+  viewportFit: "cover",
   themeColor: [
     { media: "(prefers-color-scheme: light)", color: "#f5f6f8" },
     { media: "(prefers-color-scheme: dark)", color: "#0a1020" },
@@ -298,9 +299,9 @@ export default function RootLayout({
         <meta property="linkedin:description" content="Solución POS integrada con facturación electrónica DIAN y control de inventario en tiempo real" />
         <meta property="linkedin:image" content="https://pos.portafolioerp.com/img/og-facebook-pos.jpg" />
       </head>
-      <body className={`font-sans ${inter.variable} ${GeistSans.variable} ${GeistMono.variable}`}>
+      <body className={`pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] font-sans ${inter.variable} ${GeistSans.variable} ${GeistMono.variable}`}>
         <Suspense fallback={
-          <div className="min-h-screen flex items-center justify-center bg-background">
+          <div className="min-h-dvh flex items-center justify-center bg-background">
             <div className="flex flex-col items-center gap-4">
               <div className="h-10 w-10 animate-spin rounded-full border-[3px] border-primary/20 border-t-primary" />
               <p className="text-sm font-medium text-muted-foreground">Cargando el punto de venta…</p>
